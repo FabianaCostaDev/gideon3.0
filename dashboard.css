@@ -179,29 +179,6 @@ button.pn-celula:hover > span:not(.mais) { outline: 2px solid var(--text); outli
 
 /* ---------- Comer: barra do dia e registro ---------- */
 
-/* Controle do dia: anel, total, meta e restante */
-#view-deficit .df-controle { display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(280px, 380px); gap: 32px; align-items: center; margin-bottom: 20px; padding: 24px 28px; border-color: var(--border-soft); background: var(--plano); }
-.df-anel { position: relative; }
-.df-anel svg { display: block; width: 100%; }
-.df-anel circle { fill: none; stroke-width: 15; transition: stroke-dasharray .5s ease; }
-.df-anel .trilho { stroke: var(--trilho); }
-.df-anel .valor { stroke: var(--def); stroke-linecap: round; }
-.df-anel .previa { stroke: color-mix(in srgb, var(--def) 45%, transparent); stroke-linecap: round; }
-.df-anel.acima .valor { stroke: var(--ambar); }
-.df-anel.acima .previa { stroke: color-mix(in srgb, var(--ambar) 50%, transparent); }
-.df-anel > div { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
-.df-anel strong { font-size: 29px; font-weight: 700; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.df-anel small { color: var(--muted); font-size: 12px; }
-.df-controle h3 { margin: 0; font-size: 19px; }
-.df-controle p { margin: 4px 0 12px; color: var(--muted); font-size: 13px; }
-.df-controle-texto strong { color: var(--def); font-size: 38px; font-weight: 700; line-height: 1.1; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
-.df-controle-texto strong.acima { color: var(--ambar); }
-.df-controle dl { display: grid; margin: 0; }
-.df-controle dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding: 13px 0; font-size: 14px; }
-.df-controle dl div + div { border-top: 1px solid var(--trilho); }
-.df-controle dt { color: var(--muted); }
-.df-controle dd { margin: 0; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
-
 /* O cartão do déficit é noturno nos dois temas */
 .df-heroi {
   --text: #EDF4FF; --muted: #9FB3D3; --border-soft: rgba(150, 185, 255, .2); --line-strong: rgba(150, 185, 255, .34);
@@ -212,43 +189,60 @@ button.pn-celula:hover > span:not(.mais) { outline: 2px solid var(--text); outli
 }
 .df-heroi :is(i, em, u) { font-style: normal; text-decoration: none; }
 .df-heroi h3 { margin: 0; font-size: 17px; }
-.df-topo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, 350px); gap: 40px; align-items: end; }
 .df-legenda { margin: 0; color: var(--muted); font-size: 15px; }
-.df-numero strong { background: linear-gradient(180deg, #fff 25%, #7DF5CC); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: clamp(76px, 10vw, 132px); font-weight: 700; line-height: 1; letter-spacing: -.055em; font-variant-numeric: tabular-nums; }
+.df-numero strong { background: linear-gradient(180deg, #fff 25%, #7DF5CC); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 650; line-height: 1.1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
 .df-numero.acima strong { background-image: linear-gradient(180deg, #fff 25%, #FBD26B); }
-.df-numero em { margin-left: 14px; font-size: 21px; font-weight: 600; }
+.df-numero em { margin-left: 10px; font-size: 18px; font-weight: 600; }
 .df-numero > p:last-child { margin: 10px 0 0; color: var(--muted); font-size: 16px; line-height: 1.5; }
 .df-heroi p b { color: var(--text); }
-.df-conta { display: grid; gap: 9px; margin: 0; }
-.df-conta div { display: flex; justify-content: space-between; gap: 14px; font-size: 14px; }
-.df-conta dt { color: var(--muted); }
-.df-conta dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-.df-conta .macros { padding-top: 9px; border-top: 1px solid var(--border-soft); font-size: 12px; }
 .df-botao { justify-self: start; margin-top: 4px; padding: 9px 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(150, 185, 255, .09); color: var(--text); font-size: 13px; font-weight: 600; }
 .df-botao:hover { background: rgba(150, 185, 255, .2); }
 .df-botao.grande { justify-self: end; padding: 16px 24px; border: 0; background: var(--def); color: #04251A; font-size: 16px; }
-.df-montar { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.df-montar { padding-bottom: 26px; }
-.df-montar h3 { margin: 6px 0 10px; font-size: 32px; letter-spacing: -.03em; line-height: 1.15; }
-.df-montar p:last-child { max-width: 60ch; margin: 0; color: var(--muted); font-size: 15px; line-height: 1.6; }
-.df-alerta { margin: 0 0 18px; color: var(--ambar); font-size: 13px; }
+.df-alerta { color: var(--ambar); }
 
-.df-barra { margin: 28px 0 26px; }
-.df-trilho { position: relative; display: flex; gap: 3px; height: 74px; }
-.df-trilho > i { position: relative; display: grid; place-content: center; justify-items: center; min-width: 3px; overflow: hidden; border-radius: 7px; white-space: nowrap; transition: width .5s cubic-bezier(.2, .8, .2, 1); }
-.df-trilho > i:first-child { border-radius: 16px 7px 7px 16px; }
-.df-trilho > i:last-of-type { border-radius: 7px 16px 16px 7px; }
-.df-trilho > i:only-of-type { border-radius: 16px; }
-.df-trilho b { font-size: 18px; font-variant-numeric: tabular-nums; }
-.df-trilho small { font-size: 12px; opacity: .9; }
-.df-trilho .comeu { background: linear-gradient(180deg, #3E95F2, #1F66CC); color: #fff; }
-.df-trilho .previa { background: repeating-linear-gradient(135deg, rgba(94, 230, 245, .5) 0 9px, rgba(94, 230, 245, .24) 9px 18px); color: #fff; }
-.df-trilho .livre { background: rgba(150, 185, 255, .12); color: var(--text); box-shadow: inset 0 0 0 1px rgba(150, 185, 255, .26); }
-.df-trilho .deficit { background: linear-gradient(100deg, #12B886, #2EE6A8 55%, #A6FFE0); color: #03251A; box-shadow: 0 0 44px -4px rgba(46, 230, 168, .75); overflow: visible; }
-.df-trilho .deficit::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, .55) 50%, transparent 65%) 220% 0 / 220% 100% no-repeat; animation: df-luz 5s ease-in-out infinite; }
-@keyframes df-luz { 0%, 55% { background-position: 220% 0; } 100% { background-position: -120% 0; } }
-.df-trilho u { position: absolute; top: -7px; bottom: -7px; border-left: 3px solid var(--ambar); }
-.df-trilho u span { position: absolute; top: 100%; right: 6px; color: var(--ambar); font-size: 12px; white-space: nowrap; }
+/* Abertura: o déficit em uma frase */
+.df-abertura { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px 34px; align-items: center; padding-bottom: 28px; border-bottom: 1px solid var(--border-soft); }
+.df-abertura h3 { margin: 6px 0 8px; font-size: 27px; font-weight: 600; line-height: 1.2; letter-spacing: -.025em; }
+.df-abertura h3 b { color: var(--def); }
+.df-abertura.acima h3 b { color: var(--ambar); }
+.df-abertura p:last-child { max-width: 68ch; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+/* Corpo: anel e macros | contar o que comeu */
+.df-corpo { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+.df-corpo > div { min-width: 0; padding-top: 26px; }
+.df-corpo > div:first-child { padding-right: 34px; }
+.df-lado { padding-left: 34px; border-left: 1px solid var(--border-soft); }
+#nutControle header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.df-dia { display: grid; grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); gap: 32px; align-items: center; margin-top: 20px; }
+.df-anel { position: relative; }
+.df-anel svg { display: block; width: 100%; }
+.df-anel circle { fill: none; stroke-width: 18; transition: stroke-dasharray .5s ease; }
+.df-anel .trilho { stroke: var(--trilho); }
+.df-anel .valor { stroke: var(--def); stroke-linecap: round; }
+.df-anel .previa { stroke: color-mix(in srgb, var(--def) 42%, transparent); stroke-linecap: round; }
+.df-anel.acima .valor { stroke: var(--ambar); }
+.df-anel.acima .previa { stroke: color-mix(in srgb, var(--ambar) 48%, transparent); }
+.df-anel > div { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+.df-anel strong { font-size: 40px; font-weight: 600; line-height: 1.12; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.df-anel small { color: var(--muted); font-size: 12px; }
+.df-leitura dl { display: grid; margin: 0 0 18px; }
+.df-leitura dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 0; font-size: 13px; }
+.df-leitura dt { color: var(--muted); }
+.df-leitura dd { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.df-leitura .comeu { color: var(--def); font-size: 21px; }
+.df-macros { display: grid; gap: 12px; }
+.df-macros div { display: grid; grid-template-columns: minmax(0, 1fr) auto 34px; gap: 5px 8px; align-items: baseline; font-size: 12px; }
+.df-macros small { color: var(--muted); text-align: right; }
+.df-macros i { grid-column: 1 / -1; height: 5px; border-radius: 9px; background: var(--trilho); overflow: hidden; }
+.df-macros u { display: block; height: 100%; border-radius: inherit; background: #5EE6F5; transition: width .5s ease; }
+.df-macros .c u { background: #4F8DFF; }
+.df-macros .g u { background: #9B8CFF; }
+.df-lado .nut-contar { margin-top: 14px; }
+.df-lado .nut-campo { grid-template-columns: auto minmax(0, 1fr); padding: 6px 10px 10px; }
+.df-lado .nut-campo textarea { grid-column: 1 / -1; grid-row: 1; min-height: 88px; }
+.df-lado .nut-campo .nut-principal { grid-column: 2; justify-self: end; }
+.df-abertura.sozinha { padding-bottom: 6px; border: 0; }
+.df-lado .nut-itens { grid-template-columns: minmax(0, 1fr); max-height: 300px; overflow-y: auto; }
 
 .df-heroi .nut-campo textarea { background: transparent; color: var(--text); }
 .df-heroi .nut-campo { background: rgba(3, 9, 24, .5); }
@@ -264,7 +258,7 @@ button.pn-celula:hover > span:not(.mais) { outline: 2px solid var(--text); outli
 
 /* Abertura do Treino */
 .tr-abertura { background: radial-gradient(760px 380px at 96% 0%, rgba(94, 230, 245, .2), transparent 68%), radial-gradient(720px 460px at 4% 110%, rgba(124, 131, 255, .34), transparent 70%), linear-gradient(140deg, #0B1B40, #071024 72%); }
-.tr-abertura .df-numero strong { background-image: linear-gradient(180deg, #fff 25%, #8EEBF7); font-size: clamp(66px, 8vw, 106px); }
+.tr-abertura .df-numero strong { background-image: linear-gradient(180deg, #fff 25%, #8EEBF7); font-size: clamp(46px, 5vw, 62px); }
 .tr-topo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(430px, 1fr); gap: 36px; align-items: end; }
 .tr-semana { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 .tr-semana button { display: grid; gap: 8px; justify-items: center; padding: 0; border: 0; background: transparent; color: var(--text); }
@@ -349,9 +343,12 @@ button.pn-celula:hover > span:not(.mais) { outline: 2px solid var(--text); outli
 /* ---------- Telas menores ---------- */
 
 @media (max-width: 1150px) {
-  .df-topo, .df-montar, .df-somado, .tr-topo { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .df-somado, .tr-topo { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .df-botao.grande { justify-self: start; }
   .tr-registrar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .df-corpo { grid-template-columns: minmax(0, 1fr); }
+  .df-corpo > div:first-child { padding-right: 0; }
+  .df-lado { margin-top: 26px; padding-left: 0; border-left: 0; border-top: 1px solid var(--border-soft); }
   .pn-dupla { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .pn-filtro > :nth-child(3) { margin-left: 0; }
 }
@@ -368,25 +365,19 @@ button.pn-celula:hover > span:not(.mais) { outline: 2px solid var(--text); outli
   .pn-quadro { min-width: calc(116px + var(--n) * 38px + 64px); }
   .pn-nome small { white-space: normal; }
   .pn-celula > .mais { opacity: .55; }
+  .df-abertura { grid-template-columns: minmax(0, 1fr); }
   .pn-painel > header { flex-wrap: wrap; }
   .pn-item { grid-template-columns: 10px minmax(0, 1fr) auto; }
   .pn-item > :is(.manage-actions, .complete-button) { grid-column: 2 / -1; justify-content: flex-start; justify-self: start; }
-  #view-deficit .df-controle { grid-template-columns: 104px minmax(0, 1fr); gap: 14px 18px; padding: 18px 16px; }
-  .df-controle dl { grid-column: 1 / -1; }
-  .df-controle h3 { font-size: 16px; }
-  .df-controle-texto strong { font-size: 29px; }
-  .df-anel strong { font-size: 22px; }
+  .df-abertura h3 { font-size: 22px; }
+  .df-dia { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .df-anel { width: min(210px, 100%); margin: 0 auto; }
   .tr-semana { gap: 5px; }
   .tr-semana span { height: 54px; border-radius: 9px; font-size: 11px; }
   .tr-semana .feito span { font-size: 13px; }
   .tr-semana .plano span { font-size: 10px; }
   .tr-registrar button { padding: 13px 12px; }
   .df-heroi { padding: 24px 18px 20px; border-radius: 16px; }
-  .df-numero em { display: block; margin: 4px 0 0; }
-  .df-montar h3 { font-size: 25px; }
-  .df-trilho { height: 64px; }
-  .df-trilho b { font-size: 14px; }
-  .df-trilho small { font-size: 10px; }
   .df-curva text { font-size: 34px; }
   .df-curva .data { display: none; }
   .nut-campo { grid-template-columns: auto minmax(0, 1fr); }
@@ -394,4 +385,4 @@ button.pn-celula:hover > span:not(.mais) { outline: 2px solid var(--text); outli
   .nut-itens { grid-template-columns: minmax(0, 1fr); }
 }
 
-@media (prefers-reduced-motion: reduce) { .df-trilho > i, .df-anel circle { transition: none; } .df-trilho .deficit::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .df-macros u, .df-anel circle { transition: none; } }

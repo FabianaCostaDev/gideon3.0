@@ -5,7 +5,7 @@
 
    - Você conta o que comeu (texto ou voz), a IA estima, você
      ajusta e confirma. Nada é salvo sem confirmação.
-   - Antes de salvar, a barra mostra como o dia ficaria.
+   - Antes de salvar, o anel mostra como o dia ficaria.
    - Km por grupo (corrida, caminhada, bike, outros), rua e
      esteira, com médias. Os km vêm do atividades.js.
    - Quadro por semana, mês, 3 meses ou ano (paineis.js).
@@ -794,10 +794,9 @@ function ditar() {
 
 
 /* =========================================================
-   TELA: O DÉFICIT DO DIA
-   A barra inteira é o que o corpo gasta. Primeiro vem o que
-   você comeu, depois o que ainda pode comer, e no fim a zona
-   de déficit, que fica acesa.
+   TELA: CONTROLE DO DIA
+   Em cima, o déficit em uma frase. Embaixo, o anel do dia com
+   os macros e, ao lado, o campo para contar o que comeu.
    ========================================================= */
 
 const horaDe = r => String(r.horario || "").slice(0, 5);
@@ -811,116 +810,82 @@ function contasDoDia(iso) {
     return { meta, comeu, cardio, base, gasto, saldo: gasto === null ? null : Math.round(gasto - comeu.kcal) };
 }
 
-function htmlBarraDia(iso) {
-    const { meta, comeu, gasto } = contasDoDia(iso);
-    const lista = refeicoesDe(iso);
-    const previa = rascunho && rascunho.data === iso ? totalRascunho().kcal : 0;
-    const depois = comeu.kcal + previa;
-    const fechado = iso < hojeISO();
-    const limite = gasto || meta || Math.max(depois, 1);
-    const escala = Math.max(limite, depois, 1);
-    const pct = v => `${(Math.max(0, v) / escala * 100).toFixed(2)}%`;
-    // Hoje ainda dá para comer até a meta. Em dia fechado, o que sobrou já é déficit.
-    const livre = fechado || !meta ? 0 : Math.max(0, Math.min(meta, limite) - depois);
-    const deficit = gasto ? Math.max(0, gasto - depois - livre) : 0;
-    const passou = Math.max(0, depois - limite);
-    const rotulo = (valor, texto) => valor / escala > .13 ? `<b>${numero(valor)}</b><small>${texto}</small>` : valor / escala > .06 ? `<b>${numero(valor)}</b>` : "";
-    return `
-        <div class="df-barra" role="img" aria-label="${esc(`Comeu ${numero(comeu.kcal)} kcal${livre ? `, ainda pode comer ${numero(livre)}` : ""}${deficit ? `, déficit de ${numero(deficit)}` : ""}`)}">
-            <div class="df-trilho">
-                ${lista.map(r => `<i class="comeu" style="width:${pct(r.kcal)}" title="${esc(`${horaDe(r)} ${r.relato}: ${numero(r.kcal)} kcal`)}">${rotulo(r.kcal, esc(horaDe(r)))}</i>`).join("")}
-                ${previa ? `<i class="previa" style="width:${pct(previa)}">${rotulo(previa, "esta refeição")}</i>` : ""}
-                ${livre ? `<i class="livre" style="width:${pct(livre)}">${rotulo(livre, "ainda pode comer")}</i>` : ""}
-                ${deficit ? `<i class="deficit" style="width:${pct(deficit)}">${rotulo(deficit, "déficit")}</i>` : ""}
-                ${passou ? `<u style="left:${pct(limite)}"><span>${gasto ? "seu gasto" : "sua meta"}</span></u>` : ""}
-            </div>
-        </div>`;
-}
-
-// Resumo direto: quanto comeu, a meta e quanto resta, com o progresso no anel
-function htmlControle() {
-    const iso = diaSel;
-    const meta = metaDaSemana(segundaDe(iso));
-    const comeu = totais(iso).kcal;
-    const previa = rascunho && rascunho.data === iso ? totalRascunho().kcal : 0;
-    const depois = comeu + previa;
-    const resta = meta ? meta - depois : 0;
-    const volta = 2 * Math.PI * 62;
-    const parte = v => (meta ? Math.min(1, Math.max(0, v) / meta) : 0) * volta;
-    const arco = (v, classe) => parte(v) > .5 ? `<circle class="${classe}" cx="75" cy="75" r="62" stroke-dasharray="${parte(v).toFixed(1)} ${volta.toFixed(1)}"></circle>` : "";
-    const pct = meta ? Math.round(depois / meta * 100) : 0;
-    const dia = [hojeISO(), mais(hojeISO(), -1)].includes(iso) ? `${nomeDoDia(iso)}, ${curta(iso)}` : nomeDoDia(iso);
-    return `
-        <div class="df-anel ${meta && resta < 0 ? "acima" : ""}" role="img" aria-label="${meta ? `${pct}% da meta` : "sem meta definida"}">
-            <svg viewBox="0 0 150 150"><circle class="trilho" cx="75" cy="75" r="62"></circle><g transform="rotate(-90 75 75)">${arco(depois, previa ? "previa" : "valor")}${previa ? arco(comeu, "valor") : ""}</g></svg>
-            <div><strong>${meta ? `${pct}%` : "–"}</strong><small>da meta</small></div>
-        </div>
-        <div class="df-controle-texto">
-            <h3>Controle de déficit calórico</h3>
-            <p>${esc(dia)}${previa ? ", se registrar esta refeição" : ""}</p>
-            <strong class="${meta && resta < 0 ? "acima" : ""}">${numero(depois)} kcal</strong>
-        </div>
-        <dl>
-            <div><dt>Meta de referência</dt><dd>${meta ? `${numero(meta)} kcal` : `<button class="text-button nut-inline" type="button" data-action="nut-meta">Definir meta</button>`}</dd></div>
-            <div><dt>${resta < 0 ? "Acima da meta" : "Restante"}</dt><dd>${meta ? `${numero(Math.abs(resta))} kcal` : "–"}</dd></div>
-        </dl>`;
-}
-
-function htmlHeroi() {
-    const iso = diaSel;
-    const { meta, comeu, cardio, base, gasto, saldo } = contasDoDia(iso);
-    const previa = rascunho && rascunho.data === iso ? totalRascunho().kcal : 0;
-    const hoje = iso === hojeISO();
+function htmlAberturaDeficit() {
+    const { meta, comeu, cardio, base, gasto, saldo } = contasDoDia(diaSel);
+    const previa = rascunho && rascunho.data === diaSel ? totalRascunho().kcal : 0;
     const depois = comeu.kcal + previa;
 
     if (!meta || !gasto) {
         const adulta = !dados.meta?.ano_nascimento || new Date().getFullYear() - dados.meta.ano_nascimento >= 19;
         return `
-            <div class="df-topo df-montar">
+            <div class="df-abertura">
                 <div><p class="df-legenda">Seu déficit calórico</p>
                     <h3>${adulta ? "Falta pouco para ligar o seu déficit" : "A conta do déficit é só para adultos"}</h3>
                     <p>${adulta ? "Com peso, altura, idade e sexo, o Gideon calcula quanto você gasta por dia, sugere sua meta e mostra o déficit a cada refeição." : "Você pode registrar refeições normalmente. Metas de peso, só com um profissional de saúde."}</p></div>
                 <button class="df-botao grande" type="button" data-action="nut-meta">${meta ? "Completar meu perfil" : "Montar meu déficit"}</button>
-            </div>
-            ${meta || comeu.n || previa ? htmlBarraDia(iso) : ""}`;
+            </div>`;
     }
 
-    // Hoje: déficit que você mantém se parar na meta. Dia fechado: déficit que aconteceu.
-    const alvo = Math.max(meta, depois);
-    const valor = Math.round(hoje ? gasto - alvo : saldo - previa);
-    const resta = meta - depois;
+    const hoje = diaSel === hojeISO();
+    // Hoje: o déficit que fica se parar na meta. Dia fechado: o que aconteceu.
+    const valor = Math.round(hoje ? gasto - Math.max(meta, depois) : saldo - previa);
     const nome = valor >= 0 ? "déficit" : "superávit";
-    const frase = hoje
-        ? resta >= 0 ? `Você ainda pode comer <b>${numero(resta)} kcal</b> e fechar o dia com esse ${nome}.` : `Você passou ${numero(-resta)} kcal da meta${valor >= 0 ? " e continua em déficit" : ""}.`
-        : comeu.n ? `Foi o resultado ${iso === mais(hojeISO(), -1) ? "de ontem" : "do dia"}, pelo que você registrou.` : "Nada foi registrado neste dia, então a conta não vale.";
-    const semRegistro = !hoje && !comeu.n && !previa;
+    const titulo = !hoje && !comeu.n && !previa ? "Nada registrado neste dia"
+        : hoje ? (depois <= meta ? `Fechando na meta, você fica com <b>${numero(Math.abs(valor))} kcal</b> de ${nome}` : `Hoje você está com <b>${numero(Math.abs(valor))} kcal</b> de ${nome}`)
+        : `${esc(nomeDoDia(diaSel))}: <b>${numero(Math.abs(valor))} kcal</b> de ${nome}`;
     return `
-        <div class="df-topo">
-            <div class="df-numero ${valor < 0 ? "acima" : ""}">
-                <p class="df-legenda">${hoje ? "Hoje" : esc(nomeDoDia(iso))}${previa ? ", se registrar esta refeição" : ""}</p>
-                <strong data-conta="${semRegistro ? 0 : Math.abs(valor)}">${semRegistro ? "–" : numero(Math.abs(valor))}</strong><em>kcal de ${nome}</em>
-                <p>${frase}</p>
+        <div class="df-abertura ${valor < 0 ? "acima" : ""}">
+            <div><p class="df-legenda">Seu déficit calórico</p>
+                <h3>${titulo}</h3>
+                <p>Você gasta cerca de ${numero(gasto)} kcal${hoje ? " hoje" : " nesse dia"}: ${numero(base)} em repouso e rotina${cardio ? ` e ${numero(cardio)} no cardio` : ""}.${hoje && gasto - meta > DEFICIT_ALTO ? ` <span class="df-alerta">Sua meta deixa um déficit acima de ${numero(DEFICIT_ALTO)} kcal, que é alto. Vale rever com um profissional.</span>` : ""}</p></div>
+            <button class="df-botao" type="button" data-action="nut-meta">Ajustar meta</button>
+        </div>`;
+}
+
+const RAIO_ANEL = 88;
+const VOLTA_ANEL = 2 * Math.PI * RAIO_ANEL;
+
+function htmlControle() {
+    const iso = diaSel;
+    const { meta, comeu } = contasDoDia(iso);
+    const previa = rascunho && rascunho.data === iso ? totalRascunho() : null;
+    const depois = comeu.kcal + (previa?.kcal || 0);
+    const resta = meta ? meta - depois : null;
+    const macro = { p: comeu.p + (previa?.p || 0), c: comeu.c + (previa?.c || 0), g: comeu.g + (previa?.g || 0) };
+    const kcalMacro = { p: macro.p * 4, c: macro.c * 4, g: macro.g * 9 };
+    const somaMacro = kcalMacro.p + kcalMacro.c + kcalMacro.g;
+    const arco = (v, classe) => {
+        const t = (meta ? Math.min(1, v / meta) : 0) * VOLTA_ANEL;
+        return t > .5 ? `<circle class="${classe}" cx="105" cy="105" r="${RAIO_ANEL}" stroke-dasharray="${t.toFixed(1)} ${VOLTA_ANEL.toFixed(1)}"></circle>` : "";
+    };
+    const dia = [hojeISO(), mais(hojeISO(), -1)].includes(iso) ? `${nomeDoDia(iso)}, ${curta(iso)}` : nomeDoDia(iso);
+    const [em, valor] = !meta ? [previa ? "ficaria em" : "até agora", depois]
+        : resta >= 0 ? [previa ? "ainda restariam" : "ainda restam", resta] : [previa ? "passaria" : "acima da meta", -resta];
+    return `
+        <header><h3>Controle de déficit calórico</h3><p>${esc(dia)}${previa ? ", se registrar esta refeição" : ""}</p></header>
+        <div class="df-dia">
+            <div class="df-anel ${meta && resta < 0 ? "acima" : ""}" role="img" aria-label="${meta ? `${numero(depois)} de ${numero(meta)} kcal` : `${numero(depois)} kcal, sem meta definida`}">
+                <svg viewBox="0 0 210 210"><circle class="trilho" cx="105" cy="105" r="${RAIO_ANEL}"></circle><g transform="rotate(-90 105 105)">${previa ? arco(depois, "previa") : ""}${arco(comeu.kcal, "valor")}</g></svg>
+                <div><small>${em}</small><strong data-conta="${Math.round(valor)}">${numero(valor)}</strong><small>kcal</small></div>
             </div>
-            <dl class="df-conta">
-                <div><dt>Gasto em repouso e rotina</dt><dd>${numero(base)}</dd></div>
-                <div><dt>Cardio</dt><dd>+ ${numero(cardio)}</dd></div>
-                <div><dt>Comida registrada</dt><dd>− ${numero(comeu.kcal)}</dd></div>
-                ${previa ? `<div><dt>Esta refeição</dt><dd>− ${numero(previa)}</dd></div>` : ""}
-                ${hoje && resta > 0 ? `<div><dt>O que ainda pode comer</dt><dd>− ${numero(resta)}</dd></div>` : ""}
-                <div class="macros"><dt>Proteína ${numero(comeu.p)} g, carboidrato ${numero(comeu.c)} g, gordura ${numero(comeu.g)} g</dt></div>
-                <button class="df-botao" type="button" data-action="nut-meta">Meta: ${numero(meta)} kcal</button>
-            </dl>
-        </div>
-        ${htmlBarraDia(iso)}
-        ${gasto - meta > DEFICIT_ALTO ? `<p class="df-alerta">Sua meta deixa um déficit acima de ${numero(DEFICIT_ALTO)} kcal por dia, que é alto. Vale rever com um profissional.</p>` : ""}`;
+            <div class="df-leitura">
+                <dl>
+                    <div><dt>${previa ? "Ficaria em" : "Você comeu"}</dt><dd class="comeu">${numero(depois)} kcal</dd></div>
+                    <div><dt>Meta de referência</dt><dd>${meta ? `${numero(meta)} kcal` : `<button class="text-button nut-inline" type="button" data-action="nut-meta">Definir</button>`}</dd></div>
+                    ${meta ? `<div><dt>${resta < 0 ? "Acima da meta" : "Restante"}</dt><dd>${numero(Math.abs(resta))} kcal</dd></div>` : ""}
+                </dl>
+                <div class="df-macros">${[["Proteínas", "p"], ["Carboidratos", "c"], ["Gorduras", "g"]].map(([nome, k]) => {
+                    const pct = somaMacro ? Math.round(kcalMacro[k] / somaMacro * 100) : 0;
+                    return `<div class="${k}"><span>${nome}</span><b>${numero(macro[k])} g</b><small>${pct}%</small><i><u style="width:${pct}%"></u></i></div>`;
+                }).join("")}</div>
+            </div>
+        </div>`;
 }
 
 // Atualiza só os números quando o total é editado (não engole o clique em "Registrar")
 function atualizarHeroi() {
-    const alvo = $u("nutHeroi");
-    if (alvo) alvo.innerHTML = htmlHeroi();
-    const controle = $u("nutControle");
-    if (controle) controle.innerHTML = htmlControle();
+    if ($u("nutAbertura")) $u("nutAbertura").innerHTML = htmlAberturaDeficit();
+    if ($u("nutControle")) $u("nutControle").innerHTML = htmlControle();
 }
 
 
@@ -934,7 +899,7 @@ function htmlContar() {
         <div class="nut-contar">
             <div class="nut-campo ${microfone ? "ouvindo" : ""}">
                 <button class="nut-mic" type="button" data-action="nut-voz" aria-label="${microfone ? "Terminei de falar" : "Falar o que comi"}">${microfone ? "■" : `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`}</button>
-                <textarea id="nutRelato" rows="1" maxlength="1000" aria-label="O que você comeu" placeholder="${microfone ? "Pode falar com calma…" : "O que você comeu? Ex.: 10 colheres de arroz e 2 filés de frango"}">${esc(textoRelato)}</textarea>
+                <textarea id="nutRelato" rows="3" maxlength="1000" aria-label="O que você comeu" placeholder="${microfone ? "Pode falar com calma…" : "Conte do seu jeito: 10 colheres de arroz, 2 filés de frango e umas 15 batatas fritas"}">${esc(textoRelato)}</textarea>
                 <button class="nut-principal" type="button" data-action="nut-estimar" ${ocupadoIA ? "disabled" : ""}>${ocupadoIA ? "Estimando…" : "Ver como fica"}</button>
             </div>
             <div class="nut-frequentes">
@@ -1348,7 +1313,7 @@ function renderizarDeficit() {
         ? { id: ativo.id, inicio: ativo.type === "number" ? null : ativo.selectionStart } : null;
 
     if (!["pronto", "offline"].includes(dados.situacao)) {
-        alvo.innerHTML = `<section class="df-heroi"><div class="df-topo df-montar"><div><p class="df-legenda">Seu déficit calórico</p>${{
+        alvo.innerHTML = `<section class="df-heroi"><div class="df-abertura sozinha"><div><p class="df-legenda">Seu déficit calórico</p>${{
             "sem-tabelas": `<h3>Falta um passo no Supabase</h3><p>As tabelas de alimentação ainda não existem. Abra o SQL Editor do projeto, rode o arquivo gideon-nutricao.sql e recarregue esta página.</p>`,
             carregando: `<h3>Carregando suas refeições…</h3>`
         }[dados.situacao] || `<h3>Entre na sua conta para começar</h3>`}</div>${dados.situacao === "sem-tabelas" ? `<button class="df-botao grande" type="button" data-action="nut-recarregar">Já rodei, tentar de novo</button>` : ""}</div></section>`;
@@ -1357,14 +1322,18 @@ function renderizarDeficit() {
 
     alvo.innerHTML = `
         ${dados.situacao === "offline" ? `<p class="pn-aviso">Sem conexão com a nuvem. Mostrando a última cópia deste aparelho. <button type="button" data-action="nut-recarregar">Tentar de novo</button></p>` : ""}
-        <section class="card df-controle" id="nutControle">${htmlControle()}</section>
-        <section class="df-heroi">
-            <div id="nutHeroi">${htmlHeroi()}</div>
-            ${rascunho ? htmlRevisar() : htmlContar()}
-            <div class="form-message ${aviso?.erro ? "error" : "success"}" role="status">${aviso ? esc(aviso.texto) : ""}</div>
+        <section class="df-heroi" id="deficitDia">
+            <div id="nutAbertura">${htmlAberturaDeficit()}</div>
+            <div class="df-corpo">
+                <div id="nutControle">${htmlControle()}</div>
+                <div class="df-lado">
+                    ${rascunho ? htmlRevisar() : `<h3>O que você comeu?</h3>${htmlContar()}`}
+                    <div class="form-message ${aviso?.erro ? "error" : "success"}" role="status">${aviso ? esc(aviso.texto) : ""}</div>
+                </div>
+            </div>
         </section>
-        ${htmlCaminho()}
         ${htmlRefeicoes(diaSel)}
+        ${htmlCaminho()}
         <p class="nut-rodape">Calorias, gasto e equivalência em kg são estimativas: o corpo varia, e água muda o peso. Não substituem um nutricionista ou médico.</p>`;
     P.rolagem(alvo, `deficit-${periodo.tipo}-${periodo.ref}`);
 
@@ -1488,6 +1457,8 @@ Object.assign(acoes, {
         diaSel = iso;
         aviso = null;
         if (rascunho) rascunho.data = iso;
+        // No déficit, o dia escolhido aparece no controle, lá em cima
+        if (naTela("view-deficit")) setTimeout(() => $u("deficitDia")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
     },
     "nut-recarregar": () => { carregar(); },
     "nut-abrir": () => { irPara(hojeISO()); switchView("deficit"); setTimeout(() => $u("nutRelato")?.focus(), 50); }
