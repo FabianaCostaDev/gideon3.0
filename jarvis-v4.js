@@ -47,6 +47,7 @@ const CONFIG_PADRAO = {
     },
     voz: "",
     velocidade: 1.05,
+    silencio: 4,          // segundos calada(o) antes de o Gideon responder
     continuo: true,
     avisos: true
 };
@@ -278,6 +279,9 @@ Regras:
 - Suas respostas serão FALADAS em voz alta: português do Brasil, frases curtas e naturais, sem markdown, sem asteriscos, sem listas com símbolos, sem emojis. Escreva horários como "9h10" e datas como "5 de outubro".
 - Seja breve: no máximo três frases, a não ser que a pessoa peça algo longo, como o resumo do dia ou a leitura de um processo inteiro.
 - Quando falar de estudo, compare o tempo da semana com a meta e lembre provas e entregas de trabalho próximas. Provas e trabalhos são coisas separadas. Quando falar de treino, diga se o treino de hoje já foi feito.
+- Vários dias de uma vez ("estudei inglês todos os dias do dia 4 até ontem, 30 minutos"): chame registrar_estudo_periodo UMA vez, com o primeiro e o último dia. Nunca diga que não consegue e nunca registre dia por dia. Para treino, registrar_treino_periodo.
+- Se a data falada não bater com o calendário (ex.: "ontem, dia 24", mas ontem foi 23), pergunte qual é o último dia antes de registrar.
+- Se a matéria citada não existir em estudo.materias, pergunte se pode criar; com o sim, chame criar_materia e use o materia_id que ela devolver.
 - Pergunta simples sobre amanhã ("como fica meu dia amanhã?"): responda com o bloco "amanha" (o que ficou de hoje, rotina, compromissos, treino, estudo que falta, provas). Se já existir plano_gerado, siga ele.
 - Pedido para PLANEJAR ("planeja meu dia de amanhã", "monta um plano só de treino", "não vou terminar X hoje, encaixa amanhã às 15h"): chame gerar_planejamento. Escolha as áreas pelo que a pessoa disse (geral/tudo = as três) e coloque em "pedido" TODOS os pedidos especiais com as palavras dela. Depois responda em uma ou duas frases com o principal do plano e diga que ele está na aba Planejamento. Se ela quiser ver, use abrir_tela com "planejamento".
 - No resumo do dia, diga: a próxima tarefa, quantas estão atrasadas, compromissos de hoje e dos próximos dias, pendências e ${pedidos} em aberto.
@@ -404,7 +408,7 @@ const FERRAMENTAS = [
         parametros: {
             type: "object",
             properties: {
-                tela: { type: "string", enum: ["painel", "demandas", "rodrigo", "treino", "estudo", "planejamento", "processos", "cadastro", "banco"] }
+                tela: { type: "string", enum: ["painel", "demandas", "rodrigo", "treino", "deficit", "estudo", "planejamento", "processos", "cadastro", "banco"] }
             },
             required: ["tela"]
         }
@@ -425,8 +429,47 @@ const FERRAMENTAS = [
         }
     },
     {
+        nome: "registrar_estudo_periodo",
+        descricao: "Registra o mesmo tempo de estudo de uma matéria em VÁRIOS dias de uma vez (ex.: '30 minutos de inglês todos os dias do dia 4 ao dia 24'). Uma única chamada resolve o período inteiro. Dias que já têm a matéria não são duplicados.",
+        parametros: {
+            type: "object",
+            properties: {
+                materia_id: { type: "string", description: "id em estudo.materias" },
+                duracao_min_por_dia: { type: "integer" },
+                data_inicio: { type: "string", description: "Primeiro dia, AAAA-MM-DD" },
+                data_fim: { type: "string", description: "Último dia, AAAA-MM-DD, incluído" },
+                dias_da_semana: { type: "array", items: { type: "string", enum: DIAS_ENUM }, description: "Só se a pessoa limitar, como 'de segunda a sexta'. Vazio = todos os dias" },
+                observacao: { type: "string" }
+            },
+            required: ["materia_id", "duracao_min_por_dia", "data_inicio", "data_fim"]
+        }
+    },
+    {
+        nome: "criar_materia",
+        descricao: "Cria uma matéria de estudo que ainda não existe. Use quando a pessoa confirmar.",
+        parametros: {
+            type: "object",
+            properties: { nome: { type: "string" }, meta_semanal_min: { type: "integer", description: "Só se a pessoa disser" } },
+            required: ["nome"]
+        }
+    },
+    {
+        nome: "registrar_treino_periodo",
+        descricao: "Registra o mesmo treino em VÁRIOS dias de uma vez. Não use para esteira ou corrida com km.",
+        parametros: {
+            type: "object",
+            properties: {
+                tipo: { type: "string" }, duracao_min_por_dia: { type: "integer" },
+                data_inicio: { type: "string", description: "AAAA-MM-DD" }, data_fim: { type: "string", description: "AAAA-MM-DD, incluído" },
+                dias_da_semana: { type: "array", items: { type: "string", enum: DIAS_ENUM } },
+                observacao: { type: "string", description: "Exercícios feitos" }
+            },
+            required: ["tipo", "duracao_min_por_dia", "data_inicio", "data_fim"]
+        }
+    },
+    {
         nome: "registrar_estudo",
-        descricao: "Registra tempo de estudo em uma matéria.",
+        descricao: "Registra tempo de estudo de uma matéria em UM dia. Para vários dias, use registrar_estudo_periodo.",
         parametros: {
             type: "object",
             properties: {
@@ -644,7 +687,7 @@ const executores = {
     },
  
     abrir_tela({ tela }) {
-        const mapa = { painel: "day", demandas: "demands", rodrigo: "rodrigo", treino: "treino", estudo: "estudo", planejamento: "planejamento", processos: "processes", cadastro: "input", banco: "manage" };
+        const mapa = { painel: "day", demandas: "demands", rodrigo: "rodrigo", treino: "treino", deficit: "deficit", estudo: "estudo", planejamento: "planejamento", processos: "processes", cadastro: "input", banco: "manage" };
         if (!mapa[tela]) return erro("tela desconhecida");
         switchView(mapa[tela]);
         return ok(`tela ${tela} aberta`);
@@ -657,6 +700,32 @@ const executores = {
         if (!tipo || !tipo.trim()) return erro("informe o tipo de treino");
         window.treinoEstudo.registrarTreinoDireto({ tipo: tipo.trim(), duracao: duracao_min, data: iso, obs: observacao, planoId: plano_id });
         return ok(`treino de ${tipo.trim()} (${duracao_min} min) registrado em ${formatarData(iso)}`);
+    },
+ 
+    registrar_estudo_periodo({ materia_id, duracao_min_por_dia, data_inicio, data_fim, dias_da_semana, observacao }) {
+        if (!window.treinoEstudo) return erro("módulo de estudo não carregado");
+        const r = window.treinoEstudo.registrarEstudoPeriodo({
+            materiaId: materia_id, duracao: Number(duracao_min_por_dia), inicio: paraISO(data_inicio), fim: paraISO(data_fim), dias: dias_da_semana, obs: observacao
+        });
+        if (r.erro) return erro(r.erro);
+        if (!r.feitos) return erro("todos esses dias já tinham essa matéria registrada; nada foi mudado");
+        window.treinoEstudo.mostrarPainelEstudo();
+        switchView("estudo");
+        return ok(r.texto);
+    },
+ 
+    criar_materia({ nome, meta_semanal_min }) {
+        if (!nome || !nome.trim()) return erro("informe o nome da matéria");
+        const r = window.treinoEstudo.criarMateriaDireto(nome.trim(), Math.max(0, Number(meta_semanal_min) || 0));
+        return ok(`matéria "${nome.trim()}" ${r.nova ? "criada" : "já existia"} (materia_id: ${r.id})`);
+    },
+ 
+    registrar_treino_periodo({ tipo, duracao_min_por_dia, data_inicio, data_fim, dias_da_semana, observacao }) {
+        if (!tipo || !tipo.trim()) return erro("informe o tipo de treino");
+        if (!(duracao_min_por_dia > 0 && duracao_min_por_dia <= 1440)) return erro("informe os minutos por dia");
+        const r = window.treinoEstudo.registrarTreinoPeriodo({ tipo: tipo.trim(), duracao: duracao_min_por_dia, inicio: paraISO(data_inicio), fim: paraISO(data_fim), dias: dias_da_semana, obs: observacao });
+        if (r.erro) return erro(r.erro);
+        return ok(`${tipo.trim()}: ${r.feitos} dias registrados${r.pulados ? `, ${r.pulados} já tinham` : ""}`);
     },
  
     registrar_estudo({ materia_id, duracao_min, data, observacao }) {
@@ -1119,62 +1188,104 @@ function interromperFala() {
    VOZ: OUVIR
    ========================================================= */
  
-function ouvir() {
+// Escuta com calma: pausas no meio da frase não encerram.
+// Termina depois de X segundos de silêncio ou quando a pessoa toca no microfone.
+function criarEscuta({ aoTexto, aoFim, aoErro }) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return null;
  
-    if (!SR) {
+    const silencio = Math.max(2, Number(getConfig().silencio) || 4) * 1000;
+    const continua = !/Android/i.test(navigator.userAgent);   // no Android o modo contínuo repete palavras
+    let guardado = "";
+    let trecho = "";
+    let encerrada = false;
+    let terminou = false;
+    let rec = null;
+    let espera = null;
+ 
+    const texto = () => `${guardado} ${trecho}`.replace(/\s+/g, " ").trim();
+    const armar = ms => { clearTimeout(espera); espera = setTimeout(parar, ms); };
+ 
+    function terminar(resultado) {
+        if (terminou) return;
+        terminou = encerrada = true;
+        clearTimeout(espera);
+        clearTimeout(limite);
+        aoFim(resultado);
+    }
+ 
+    function parar() {
+        if (terminou) return;
+        encerrada = true;
+        clearTimeout(espera);
+        try { rec?.stop(); } catch (e) { /* já parou */ }
+        espera = setTimeout(() => terminar(texto()), 1500);   // o navegador nem sempre avisa que parou
+    }
+ 
+    function iniciar() {
+        if (encerrada) return;
+        const atual = rec = new SR();
+        atual.lang = "pt-BR";
+        atual.interimResults = true;
+        atual.continuous = continua;
+ 
+        atual.onresult = evento => {
+            if (terminou || atual !== rec) return;
+            trecho = [...evento.results].map(r => r[0].transcript).join(" ");
+            aoTexto(texto());
+            if (!encerrada) armar(silencio);
+        };
+        atual.onerror = evento => {
+            if (["no-speech", "aborted"].includes(evento.error)) return;
+            encerrada = true;
+            aoErro(["not-allowed", "service-not-allowed"].includes(evento.error)
+                ? "O navegador bloqueou o microfone. Clique no cadeado ao lado do endereço e permita o microfone."
+                : evento.error === "network" ? "O reconhecimento de voz precisa de internet." : "Não consegui ouvir pelo microfone. Tente de novo.");
+        };
+        atual.onend = () => {
+            if (terminou || atual !== rec) return;
+            guardado = texto();
+            trecho = "";
+            if (encerrada) terminar(guardado);
+            else setTimeout(() => { try { iniciar(); } catch (e) { terminar(texto()); } }, 120);   // pausa longa: volta a ouvir
+        };
+        atual.start();
+    }
+ 
+    const limite = setTimeout(parar, 180000);
+    armar(Math.max(silencio, 10000));   // tempo para começar a falar
+    try { iniciar(); } catch (e) { clearTimeout(espera); clearTimeout(limite); return null; }
+    return { parar, cancelar() { try { rec?.abort(); } catch (e) { /* já parou */ } terminar(""); } };
+}
+ 
+function ouvir() {
+    if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
         adicionarMensagem("erro", "Este navegador não tem reconhecimento de voz. Use o Chrome ou o Edge, ou digite o pedido.");
         return;
     }
- 
-    if (estado === "ouvindo") {
-        reconhecimento?.stop();
-        return;
-    }
+    if (estado === "ouvindo") { reconhecimento?.parar(); return; }
     if (ocupado) return;
  
     interromperFala();
- 
-    reconhecimento = new SR();
-    reconhecimento.lang = "pt-BR";
-    reconhecimento.interimResults = true;
-    reconhecimento.continuous = false;
- 
-    let textoFinal = "";
     const parcial = el("jarvisInterim");
+    if (parcial) {
+        parcial.hidden = false;
+        parcial.textContent = `Pode falar com calma. Respondo depois de ${getConfig().silencio} segundos de silêncio, ou toque no microfone quando terminar.`;
+    }
+    setEstado("ouvindo");
  
-    reconhecimento.onresult = evento => {
-        let provisorio = "";
-        for (let i = evento.resultIndex; i < evento.results.length; i++) {
-            const resultado = evento.results[i];
-            if (resultado.isFinal) textoFinal += resultado[0].transcript;
-            else provisorio += resultado[0].transcript;
+    reconhecimento = criarEscuta({
+        aoTexto: texto => { if (parcial) parcial.textContent = texto; },
+        aoErro: mensagem => adicionarMensagem("erro", mensagem),
+        aoFim: texto => {
+            reconhecimento = null;
+            if (parcial) { parcial.hidden = true; parcial.textContent = ""; }
+            if (texto) enviar(texto);
+            else setEstado("parado");
         }
-        if (parcial) {
-            parcial.hidden = false;
-            parcial.textContent = (textoFinal + provisorio).trim();
-        }
-    };
- 
-    reconhecimento.onerror = evento => {
-        if (evento.error === "not-allowed" || evento.error === "service-not-allowed") {
-            adicionarMensagem("erro", "O navegador bloqueou o microfone. Clique no cadeado ao lado do endereço e permita o microfone.");
-        }
-    };
- 
-    reconhecimento.onend = () => {
-        reconhecimento = null;
-        if (parcial) { parcial.hidden = true; parcial.textContent = ""; }
- 
-        const texto = textoFinal.trim();
-        if (texto) enviar(texto);
-        else setEstado("parado");
-    };
- 
-    try {
-        reconhecimento.start();
-        setEstado("ouvindo");
-    } catch (e) {
+    });
+    if (!reconhecimento) {
+        if (parcial) parcial.hidden = true;
         setEstado("parado");
     }
 }
@@ -1262,7 +1373,7 @@ function fecharPainel() {
     if (!painel) return;
     painel.hidden = true;
     el("jarvisOrb")?.setAttribute("aria-expanded", "false");
-    reconhecimento?.abort();
+    reconhecimento?.cancelar();
     interromperFala();
     setEstado("parado");
 }
@@ -1288,6 +1399,8 @@ function preencherConfiguracoes() {
         : "A chave fica salva só neste navegador. Nunca escreva a chave no código que vai para o GitHub.";
     el("jcVelocidade").value = c.velocidade;
     el("jcVelocidadeValor").textContent = `${Number(c.velocidade).toFixed(2)}x`;
+    el("jcSilencio").value = c.silencio;
+    el("jcSilencioValor").textContent = `${c.silencio} s`;
     el("jcContinuo").checked = !!c.continuo;
     el("jcAvisos").checked = !!c.avisos;
     carregarVozes();
@@ -1309,6 +1422,7 @@ function lerCamposConfiguracao() {
     c.modelos[provedor] = el("jcModelo").value.trim() || PROVEDORES[provedor].modeloPadrao;
     c.voz = el("jcVoz").value;
     c.velocidade = Number(el("jcVelocidade").value);
+    c.silencio = Number(el("jcSilencio").value) || 4;
     c.continuo = el("jcContinuo").checked;
     c.avisos = el("jcAvisos").checked;
 }
@@ -1337,6 +1451,10 @@ function configurarPainel() {
  
     el("jcVelocidade")?.addEventListener("input", () => {
         el("jcVelocidadeValor").textContent = `${Number(el("jcVelocidade").value).toFixed(2)}x`;
+    });
+ 
+    el("jcSilencio")?.addEventListener("input", () => {
+        el("jcSilencioValor").textContent = `${el("jcSilencio").value} s`;
     });
  
     el("jcTestar")?.addEventListener("click", () => {
@@ -1453,7 +1571,7 @@ function verificarAvisos() {
    ========================================================= */
  
 // Usado pelo planejamento.js (mesma IA, mesma chave, mesmo contador)
-window.gideon = { getConfig, postJSON, falar, registrarUso, gerarConteudoGemini, precisaDeChave };
+window.gideon = { criarEscuta, getConfig, postJSON, falar, registrarUso, gerarConteudoGemini, precisaDeChave };
  
 document.addEventListener("DOMContentLoaded", () => {
     setEstado("parado");

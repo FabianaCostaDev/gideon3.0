@@ -1,14 +1,14 @@
 /* =========================================================
-   NUTRIÇÃO, MEMÓRIA E DASHBOARD DE TREINO & ALIMENTAÇÃO
-   Carregue depois do atividades.js e do planejamento.js,
+   DÉFICIT CALÓRICO, MEMÓRIA E PAINEL DE TREINO
+   Carregue depois do paineis.js, do atividades.js e do planejamento.js,
    e ANTES do jarvis-v4.js.
 
    - Você conta o que comeu (texto ou voz), a IA estima, você
      ajusta e confirma. Nada é salvo sem confirmação.
-   - Antes de salvar, o anel mostra como o dia ficaria.
+   - Antes de salvar, a barra mostra como o dia ficaria.
    - Km por grupo (corrida, caminhada, bike, outros), rua e
      esteira, com médias. Os km vêm do atividades.js.
-   - Semanas anteriores ficam guardadas e podem ser consultadas.
+   - Quadro por semana, mês, 3 meses ou ano (paineis.js).
    - Memória: refeições frequentes, hábitos e resumo de longo
      prazo, usados nas estimativas e pelo Gideon.
 
@@ -29,7 +29,6 @@ const DIAS_CURTOS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 
 const $u = id => document.getElementById(id);
 const numero = (v, casas = 0) => Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
-const km = metros => numero((metros || 0) / 1000, 1);
 const limitar = (v, min, max) => Math.min(max, Math.max(min, Number(v) || 0));
 
 
@@ -52,7 +51,6 @@ let dados = inicial();
 let rodadaCarga = 0;
 let clienteVisto = null;
 
-let semanaIni = null;              // segunda-feira da semana na tela
 let diaSel = null;                 // dia aberto
 let textoRelato = "";
 let rascunho = null;               // refeição estimada, esperando confirmação
@@ -60,7 +58,7 @@ let ocupadoIA = false;
 let salvando = false;
 let aviso = null;                  // { texto, erro }
 let microfone = null;
-let anelAnterior = { fracao: 0, kcal: 0 };
+let contaAnterior = 0;
 
 
 /* =========================================================
@@ -180,21 +178,30 @@ function acompanharConta() {
     rascunho = null;
     textoRelato = "";
     aviso = null;
-    anelAnterior = { fracao: 0, kcal: 0 };
+    contaAnterior = 0;
     if (c) carregar();
 }
 
-// Semana mais antiga do que o que já foi carregado
-async function buscarSemanaAntiga(ini) {
-    const c = cliente();
-    if (!c || !dados.desde || ini >= dados.desde) return;
-    const ate = dados.desde;
-    const { data, error } = await c.from("refeicoes").select("*").gte("data", ini).lt("data", ate).order("data", { ascending: false }).limit(1000);
-    if (error) { avisar("Não consegui buscar essa semana agora.", true); return; }
-    const ids = new Set(dados.refeicoes.map(r => r.id));
-    dados.refeicoes = ordenarRefeicoes([...dados.refeicoes, ...(data || []).filter(r => !ids.has(r.id))]);
-    dados.desde = ini;
-    redesenhar();
+// Período mais antigo do que o que já foi carregado (de 1.000 em 1.000)
+let buscandoAntigas = false;
+async function buscarDesde(ini) {
+    const conta = clienteVisto;
+    if (!cliente() || buscandoAntigas) return;
+    buscandoAntigas = true;
+    try {
+        while (dados.situacao === "pronto" && dados.desde && ini < dados.desde) {
+            const { data, error } = await conta.from("refeicoes").select("*").gte("data", ini).lt("data", dados.desde).order("data", { ascending: false }).limit(1000);
+            if (conta !== clienteVisto) return;
+            if (error) { avisar("Não consegui buscar as refeições antigas agora.", true); return; }
+            const cheia = data.length === 1000;
+            const ultima = cheia ? data[data.length - 1].data : ini;
+            // Página cheia pode cortar o último dia no meio: ele volta na próxima busca
+            const inteiras = cheia ? data.filter(r => r.data > ultima) : data;
+            dados.refeicoes = ordenarRefeicoes([...dados.refeicoes, ...inteiras]);
+            dados.desde = cheia ? mais(ultima, 1) : ini;
+        }
+        redesenhar();
+    } finally { buscandoAntigas = false; }
 }
 
 function avisar(texto, erro = false) {
@@ -609,8 +616,7 @@ async function salvarRascunho() {
     dados.refeicoes = ordenarRefeicoes([...dados.refeicoes, resposta.data]);
     if (rascunho === r) rascunho = null;
     textoRelato = "";
-    diaSel = r.data;
-    semanaIni = segundaDe(r.data);
+    irPara(r.data);
     guardarCache();
     avisar(`${numero(linha.kcal)} kcal registradas.`);
     depoisDeMudar(r.data).catch(e => console.warn(e));
@@ -765,119 +771,125 @@ async function salvarMeta(meta) {
    ========================================================= */
 
 function ditar() {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { avisar("Este navegador não reconhece voz. Use o Chrome ou o Edge, ou digite.", true); return; }
-    if (microfone) { microfone.stop(); return; }
-
-    const base = textoRelato.trim() ? `${textoRelato.trim()} ` : "";
+    if (microfone) { microfone.parar(); return; }
+    const base = textoRelato.trim();
     let falhou = false;
-    const mic = new SR();
-    mic.lang = "pt-BR";
-    mic.interimResults = true;
-    mic.onresult = e => {
-        textoRelato = base + [...e.results].map(r => r[0].transcript).join("");
-        const campo = $u("nutRelato");
-        if (campo) campo.value = textoRelato;
-    };
-    mic.onerror = e => {
-        falhou = true;
-        if (e.error === "not-allowed") aviso = { texto: "O microfone está bloqueado. Libere o acesso nas permissões do navegador.", erro: true };
-    };
-    mic.onend = () => {
-        microfone = null;
-        redesenhar();
-        if (!falhou && textoRelato.trim() && textoRelato.trim() !== base.trim()) estimar();
-    };
-    microfone = mic;
     aviso = null;
-    try { mic.start(); } catch (e) { microfone = null; }
+    microfone = window.gideon?.criarEscuta?.({
+        aoTexto: texto => {
+            textoRelato = `${base} ${texto}`.trim();
+            const campo = $u("nutRelato");
+            if (campo) { campo.value = textoRelato; campo.dispatchEvent(new Event("input")); }
+        },
+        aoErro: mensagem => { falhou = true; aviso = { texto: mensagem, erro: true }; },
+        aoFim: texto => {
+            microfone = null;
+            redesenhar();
+            if (!falhou && texto) estimar();
+        }
+    }) || null;
+    if (!microfone && !aviso) aviso = { texto: "Este navegador não reconhece voz. Use o Chrome ou o Edge, ou digite.", erro: true };
     redesenhar();
 }
 
 
 /* =========================================================
-   TELA: ANEL DO DIA
+   TELA: O DÉFICIT DO DIA
+   A barra inteira é o que o corpo gasta. Primeiro vem o que
+   você comeu, depois o que ainda pode comer, e no fim a zona
+   de déficit, que fica acesa.
    ========================================================= */
 
-const RAIO = 104;
-const VOLTA = 2 * Math.PI * RAIO;
+const horaDe = r => String(r.horario || "").slice(0, 5);
 
-function arco(de, ate, classe, dica = "") {
-    const tamanho = Math.max(0, ate - de) * VOLTA;
-    if (tamanho < .5) return "";
-    return `<circle class="${classe}" cx="130" cy="130" r="${RAIO}" stroke-dasharray="${tamanho.toFixed(2)} ${(VOLTA - tamanho).toFixed(2)}"
-        stroke-dashoffset="${(-de * VOLTA).toFixed(2)}">${dica ? `<title>${esc(dica)}</title>` : ""}</circle>`;
+function contasDoDia(iso) {
+    const meta = metaDaSemana(segundaDe(iso));
+    const comeu = totais(iso);
+    const cardio = cardioKcal(iso);
+    const base = gastoBase();
+    const gasto = base ? base + cardio : null;
+    return { meta, comeu, cardio, base, gasto, saldo: gasto === null ? null : Math.round(gasto - comeu.kcal) };
 }
 
-function htmlAnel(iso, meta) {
+function htmlBarraDia(iso) {
+    const { meta, comeu, gasto } = contasDoDia(iso);
     const lista = refeicoesDe(iso);
-    const kcal = somar(lista, "kcal");
     const previa = rascunho && rascunho.data === iso ? totalRascunho().kcal : 0;
-    const depois = kcal + previa;
-    const escala = Math.max(meta || 0, depois, 1);
-
-    // Cada refeição é um pedaço do anel
-    let pos = 0;
-    const pedacos = lista.map((r, i) => {
-        const fim = pos + r.kcal / escala;
-        const html = arco(pos, Math.max(pos, fim - .006), `nut-arco tom-${i % 4}`, `${r.relato}: ${numero(r.kcal)} kcal`);
-        pos = fim;
-        return html;
-    }).join("");
-    const fantasma = previa ? arco(pos, pos + previa / escala, "nut-arco previa", `Se registrar: +${numero(previa)} kcal`) : "";
-    const marca = meta && depois > meta ? (() => {
-        const ang = (meta / escala) * 2 * Math.PI;
-        const p = r => `${(130 + r * Math.cos(ang)).toFixed(1)},${(130 + r * Math.sin(ang)).toFixed(1)}`;
-        return `<polyline class="nut-marca" points="${p(RAIO - 15)} ${p(RAIO + 15)}"><title>Sua meta</title></polyline>`;
-    })() : "";
-
-    let centro;
-    if (!meta) {
-        centro = `<small>${previa ? "ficaria em" : "até agora"}</small><strong data-conta="${Math.round(depois)}">${numero(depois)}</strong><small>kcal</small>`;
-    } else {
-        const resta = meta - depois;
-        centro = `<small>${resta >= 0 ? (previa ? "ainda restariam" : "ainda restam") : (previa ? "passaria" : "acima da meta")}</small>
-            <strong data-conta="${Math.round(Math.abs(resta))}">${numero(Math.abs(resta))}</strong><small>kcal${iso === hojeISO() ? " hoje" : ""}</small>`;
-    }
-
+    const depois = comeu.kcal + previa;
+    const fechado = iso < hojeISO();
+    const limite = gasto || meta || Math.max(depois, 1);
+    const escala = Math.max(limite, depois, 1);
+    const pct = v => `${(Math.max(0, v) / escala * 100).toFixed(2)}%`;
+    // Hoje ainda dá para comer até a meta. Em dia fechado, o que sobrou já é déficit.
+    const livre = fechado || !meta ? 0 : Math.max(0, Math.min(meta, limite) - depois);
+    const deficit = gasto ? Math.max(0, gasto - depois - livre) : 0;
+    const passou = Math.max(0, depois - limite);
+    const rotulo = (valor, texto) => valor / escala > .13 ? `<b>${numero(valor)}</b><small>${texto}</small>` : valor / escala > .06 ? `<b>${numero(valor)}</b>` : "";
     return `
-        <div class="nut-anel ${previa ? "com-previa" : ""}" role="img" aria-label="${esc(`${numero(kcal)} kcal${meta ? ` de ${numero(meta)}` : ""}`)}">
-            <svg viewBox="0 0 260 260">
-                <circle class="nut-trilho" cx="130" cy="130" r="${RAIO}"></circle>
-                <g transform="rotate(-90 130 130)">${pedacos}${fantasma}${marca}</g>
-            </svg>
-            <div class="nut-centro">${centro}</div>
+        <div class="df-barra" role="img" aria-label="${esc(`Comeu ${numero(comeu.kcal)} kcal${livre ? `, ainda pode comer ${numero(livre)}` : ""}${deficit ? `, déficit de ${numero(deficit)}` : ""}`)}">
+            <div class="df-trilho">
+                ${lista.map(r => `<i class="comeu" style="width:${pct(r.kcal)}" title="${esc(`${horaDe(r)} ${r.relato}: ${numero(r.kcal)} kcal`)}">${rotulo(r.kcal, esc(horaDe(r)))}</i>`).join("")}
+                ${previa ? `<i class="previa" style="width:${pct(previa)}">${rotulo(previa, "esta refeição")}</i>` : ""}
+                ${livre ? `<i class="livre" style="width:${pct(livre)}">${rotulo(livre, "ainda pode comer")}</i>` : ""}
+                ${deficit ? `<i class="deficit" style="width:${pct(deficit)}">${rotulo(deficit, "déficit")}</i>` : ""}
+                ${passou ? `<u style="left:${pct(limite)}"><span>${gasto ? "seu gasto" : "sua meta"}</span></u>` : ""}
+            </div>
         </div>`;
 }
 
-function htmlMacros(t) {
-    const kcalMacros = t.p * 4 + t.c * 4 + t.g * 9;
-    const pct = v => kcalMacros ? Math.round((v / kcalMacros) * 100) : 0;
-    const linhas = [["Proteínas", t.p, pct(t.p * 4), "p"], ["Carboidratos", t.c, pct(t.c * 4), "c"], ["Gorduras", t.g, pct(t.g * 9), "g"]];
-    return `<div class="nut-macros">${linhas.map(([nome, g, p, classe]) => `
-        <div class="nut-macro ${classe}"><span>${nome}</span><b>${numero(g)} g</b><i><u style="width:${p}%"></u></i><small>${p}%</small></div>`).join("")}</div>`;
+function htmlHeroi() {
+    const iso = diaSel;
+    const { meta, comeu, cardio, base, gasto, saldo } = contasDoDia(iso);
+    const previa = rascunho && rascunho.data === iso ? totalRascunho().kcal : 0;
+    const hoje = iso === hojeISO();
+    const depois = comeu.kcal + previa;
+
+    if (!meta || !gasto) {
+        const adulta = !dados.meta?.ano_nascimento || new Date().getFullYear() - dados.meta.ano_nascimento >= 19;
+        return `
+            <div class="df-topo df-montar">
+                <div><p class="df-legenda">Seu déficit calórico</p>
+                    <h3>${adulta ? "Falta pouco para ligar o seu déficit" : "A conta do déficit é só para adultos"}</h3>
+                    <p>${adulta ? "Com peso, altura, idade e sexo, o Gideon calcula quanto você gasta por dia, sugere sua meta e mostra o déficit a cada refeição." : "Você pode registrar refeições normalmente. Metas de peso, só com um profissional de saúde."}</p></div>
+                <button class="df-botao grande" type="button" data-action="nut-meta">${meta ? "Completar meu perfil" : "Montar meu déficit"}</button>
+            </div>
+            ${meta || comeu.n || previa ? htmlBarraDia(iso) : ""}`;
+    }
+
+    // Hoje: déficit que você mantém se parar na meta. Dia fechado: déficit que aconteceu.
+    const alvo = Math.max(meta, depois);
+    const valor = Math.round(hoje ? gasto - alvo : saldo - previa);
+    const resta = meta - depois;
+    const nome = valor >= 0 ? "déficit" : "superávit";
+    const frase = hoje
+        ? resta >= 0 ? `Você ainda pode comer <b>${numero(resta)} kcal</b> e fechar o dia com esse ${nome}.` : `Você passou ${numero(-resta)} kcal da meta${valor >= 0 ? " e continua em déficit" : ""}.`
+        : comeu.n ? `Foi o resultado ${iso === mais(hojeISO(), -1) ? "de ontem" : "do dia"}, pelo que você registrou.` : "Nada foi registrado neste dia, então a conta não vale.";
+    const semRegistro = !hoje && !comeu.n && !previa;
+    return `
+        <div class="df-topo">
+            <div class="df-numero ${valor < 0 ? "acima" : ""}">
+                <p class="df-legenda">${hoje ? "Hoje" : esc(nomeDoDia(iso))}${previa ? ", se registrar esta refeição" : ""}</p>
+                <strong data-conta="${semRegistro ? 0 : Math.abs(valor)}">${semRegistro ? "–" : numero(Math.abs(valor))}</strong><em>kcal de ${nome}</em>
+                <p>${frase}</p>
+            </div>
+            <dl class="df-conta">
+                <div><dt>Gasto em repouso e rotina</dt><dd>${numero(base)}</dd></div>
+                <div><dt>Cardio</dt><dd>+ ${numero(cardio)}</dd></div>
+                <div><dt>Comida registrada</dt><dd>− ${numero(comeu.kcal)}</dd></div>
+                ${previa ? `<div><dt>Esta refeição</dt><dd>− ${numero(previa)}</dd></div>` : ""}
+                ${hoje && resta > 0 ? `<div><dt>O que ainda pode comer</dt><dd>− ${numero(resta)}</dd></div>` : ""}
+                <div class="macros"><dt>Proteína ${numero(comeu.p)} g, carboidrato ${numero(comeu.c)} g, gordura ${numero(comeu.g)} g</dt></div>
+                <button class="df-botao" type="button" data-action="nut-meta">Meta: ${numero(meta)} kcal</button>
+            </dl>
+        </div>
+        ${htmlBarraDia(iso)}
+        ${gasto - meta > DEFICIT_ALTO ? `<p class="df-alerta">Sua meta deixa um déficit acima de ${numero(DEFICIT_ALTO)} kcal por dia, que é alto. Vale rever com um profissional.</p>` : ""}`;
 }
 
-// A frase do dia: sempre factual, sem cobrança
-function fraseDoDia(iso, t, meta) {
-    const base = gastoBase();
-    const cardio = cardioKcal(iso);
-    const partes = [];
-    if (cardio) partes.push(`Cardio do dia: cerca de <b>${numero(cardio)} kcal</b>, fora da sua meta.`);
-    if (base && meta) {
-        const gasto = base + cardio;
-        if (iso < hojeISO() && t.n) {
-            const saldo = Math.round(gasto - t.kcal);
-            partes.push(`${saldo >= 0 ? "Déficit" : "Superávit"} estimado: <b>${numero(Math.abs(saldo))} kcal</b> (gasto de ${numero(gasto)}).`);
-        } else if (iso === hojeISO()) {
-            const saldo = Math.round(gasto - meta);
-            partes.push(`Fechando na meta, ${saldo >= 0 ? "déficit" : "superávit"} estimado de <b>${numero(Math.abs(saldo))} kcal</b> (gasto de ${numero(gasto)}).`);
-            if (saldo > DEFICIT_ALTO) partes.push("Esse déficit é alto: vale rever a meta com um profissional.");
-        }
-    } else if (meta) {
-        partes.push(`<button class="text-button nut-inline" type="button" data-action="nut-meta">Complete seu perfil</button> para ver o déficit estimado.`);
-    }
-    return partes.length ? `<p class="nut-frase">${partes.join(" ")}</p>` : "";
+// Atualiza só os números quando o total é editado (não engole o clique em "Registrar")
+function atualizarHeroi() {
+    const alvo = $u("nutHeroi");
+    if (alvo) alvo.innerHTML = htmlHeroi();
 }
 
 
@@ -886,22 +898,18 @@ function fraseDoDia(iso, t, meta) {
    ========================================================= */
 
 function htmlContar() {
-    const frequentes = recorrentes().slice(0, 5);
+    const frequentes = recorrentes().slice(0, 6);
     return `
         <div class="nut-contar">
-            <span class="card-label">O QUE VOCÊ COMEU?</span>
             <div class="nut-campo ${microfone ? "ouvindo" : ""}">
-                <textarea id="nutRelato" rows="3" maxlength="1000" aria-label="O que você comeu" placeholder="Conte do seu jeito: 10 colheres de arroz, 2 filés de frango e umas 15 batatas fritas">${esc(textoRelato)}</textarea>
-                <button class="nut-mic" type="button" data-action="nut-voz" aria-label="${microfone ? "Parar de ouvir" : "Falar"}">${microfone ? "■" : `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`}</button>
+                <button class="nut-mic" type="button" data-action="nut-voz" aria-label="${microfone ? "Terminei de falar" : "Falar o que comi"}">${microfone ? "■" : `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`}</button>
+                <textarea id="nutRelato" rows="1" maxlength="1000" aria-label="O que você comeu" placeholder="${microfone ? "Pode falar com calma…" : "O que você comeu? Ex.: 10 colheres de arroz e 2 filés de frango"}">${esc(textoRelato)}</textarea>
+                <button class="nut-principal" type="button" data-action="nut-estimar" ${ocupadoIA ? "disabled" : ""}>${ocupadoIA ? "Estimando…" : "Ver como fica"}</button>
             </div>
-            <div class="nut-acoes">
-                <button class="nut-principal" type="button" data-action="nut-estimar" ${ocupadoIA ? "disabled" : ""}>${ocupadoIA ? "Estimando…" : microfone ? "Ouvindo…" : "Ver como fica o dia"}</button>
-                <button class="text-button" type="button" data-action="nut-manual">Já sei as calorias</button>
+            <div class="nut-frequentes">
+                ${frequentes.map(m => `<button type="button" data-action="nut-repetir" data-id="${esc(m.chave)}">${esc(m.conteudo.relato.length > 34 ? `${m.conteudo.relato.slice(0, 33)}…` : m.conteudo.relato)} <b>${numero(m.conteudo.kcal)}</b></button>`).join("")}
+                <button class="simples" type="button" data-action="nut-manual">Já sei as calorias</button>
             </div>
-            ${frequentes.length ? `
-                <div class="nut-frequentes"><small>De novo:</small>${frequentes.map(m => `
-                    <button type="button" data-action="nut-repetir" data-id="${esc(m.chave)}">${esc(m.conteudo.relato.length > 34 ? `${m.conteudo.relato.slice(0, 33)}…` : m.conteudo.relato)} <b>${numero(m.conteudo.kcal)}</b></button>`).join("")}
-                </div>` : ""}
         </div>`;
 }
 
@@ -911,10 +919,7 @@ function htmlRevisar() {
     const nomes = { alta: "Confiança alta", media: "Confiança média", baixa: "Confiança baixa" };
     return `
         <div class="nut-revisar">
-            <div class="nut-revisar-topo">
-                <span class="card-label">CONFIRA ANTES DE SALVAR</span>
-                <span class="nut-confianca ${r.confianca}">${nomes[r.confianca]}</span>
-            </div>
+            <div class="nut-revisar-topo"><h3>Confira antes de salvar</h3><span class="nut-confianca ${r.confianca}">${nomes[r.confianca]}</span></div>
             <div class="nut-itens">
                 ${r.itens.map((i, n) => `
                     <div class="nut-item">
@@ -927,12 +932,9 @@ function htmlRevisar() {
                         <button class="te-x" type="button" data-action="nut-tirar" data-id="${n}" aria-label="Tirar ${esc(i.nome)}">×</button>
                     </div>`).join("")}
             </div>
-            <div class="nut-total">
-                <label>Total <input id="nutTotal" type="number" inputmode="numeric" min="0" max="10000" value="${t.kcal}"> kcal</label>
-                <small>P ${numero(t.p)} g · C ${numero(t.c)} g · G ${numero(t.g)} g</small>
-            </div>
-            ${r.observacoes ? `<p class="te-dica">${esc(r.observacoes)}</p>` : ""}
+            ${r.observacoes ? `<p class="pn-dica">${esc(r.observacoes)}</p>` : ""}
             <div class="nut-acoes">
+                <label class="nut-total">Total <input id="nutTotal" type="number" inputmode="numeric" min="0" max="10000" value="${t.kcal}"> kcal</label>
                 <button class="nut-principal" type="button" data-action="nut-salvar" ${salvando || !r.itens.length ? "disabled" : ""}>${salvando ? "Salvando…" : `Registrar ${/^(Hoje|Ontem)$/.test(nomeDoDia(r.data)) ? "" : "em "}${esc(nomeDoDia(r.data).toLowerCase())}`}</button>
                 <button class="secondary-button" type="button" data-action="nut-descartar">Só estava vendo</button>
             </div>
@@ -941,139 +943,288 @@ function htmlRevisar() {
 
 
 /* =========================================================
-   TELA: SEMANA
+   TELA: O CAMINHO DO DÉFICIT
    ========================================================= */
 
-function htmlSemana(s) {
-    const hoje = hojeISO();
-    const teto = Math.max(s.meta || 0, ...s.dias.map(d => d.kcal), 1) * 1.08;
-    const atual = s.ini === segundaDe(hoje);
-    return `
-        <article class="card nut-bloco">
-            <div class="card-header">
-                <div><span class="card-label">${atual ? "ESTA SEMANA" : "SEMANA FECHADA"}</span><h3>${curta(s.ini)} a ${curta(mais(s.ini, 6))}</h3></div>
-                <div class="nut-navegar">
-                    <button type="button" data-action="nut-semana" data-id="-1" aria-label="Semana anterior">‹</button>
-                    ${atual ? "" : `<button class="nut-hoje" type="button" data-action="nut-semana" data-id="0">Atual</button>`}
-                    <button type="button" data-action="nut-semana" data-id="1" aria-label="Próxima semana" ${atual ? "disabled" : ""}>›</button>
-                </div>
-            </div>
-            <div class="nut-barras">
-                ${s.meta ? `<div class="nut-linha-meta" style="--h:${(s.meta / teto).toFixed(4)}"><span>meta ${numero(s.meta)}</span></div>` : ""}
-                ${s.dias.map((d, i) => `
-                    <button class="nut-dia ${d.iso === diaSel ? "sel" : ""} ${s.meta && d.kcal > s.meta ? "acima" : ""}" type="button" data-action="nut-dia" data-id="${d.iso}" ${d.futuro ? "disabled" : ""}
-                        aria-label="${esc(`${nomeDoDia(d.iso)}: ${d.n ? `${numero(d.kcal)} kcal` : "sem registro"}, ${km(d.km.total_m)} km`)}">
-                        <span class="nut-coluna"><em>${d.n ? numero(d.kcal) : ""}</em><i style="height:${((d.kcal / teto) * 100).toFixed(1)}%"></i></span>
-                        <b>${d.iso === hoje ? "Hoje" : DIAS_CURTOS[i]}</b>
-                        <small>${d.km.total_m ? `${km(d.km.total_m)} km` : "–"}</small>
-                    </button>`).join("")}
-            </div>
-            <div class="nut-numeros">
-                <div><small>Média por dia registrado</small><strong>${s.media ? `${numero(s.media)} <i>kcal</i>` : "–"}</strong></div>
-                <div><small>Dias registrados</small><strong>${s.comRegistro.length} <i>de 7</i></strong></div>
-                <div><small>${s.saldo === null || s.saldo >= 0 ? "Déficit" : "Superávit"} estimado${s.diasSaldo ? ` · ${s.diasSaldo} ${s.diasSaldo === 1 ? "dia" : "dias"}` : ""}</small><strong>${s.saldo === null ? "–" : `${numero(Math.abs(s.saldo))} <i>kcal</i>`}</strong></div>
-            </div>
-        </article>`;
-}
+const KCAL_POR_KG = 7700;          // aproximação usual para 1 kg de gordura
 
-
-/* =========================================================
-   TELA: KM POR GRUPO
-   ========================================================= */
-
-const GRUPOS = {
-    corrida: { nome: "Corrida", icone: "🏃", rua: "rua", aparelho: "esteira" },
-    caminhada: { nome: "Caminhada", icone: "🚶", rua: "rua", aparelho: "esteira" },
-    bike: { nome: "Bike", icone: "🚴", rua: "rua", aparelho: "ergométrica" },
-    outros: { nome: "Outros", icone: "💪", rua: "GPS", aparelho: "aparelho" }
-};
-
-// Média das últimas 4 semanas completas (desde que a pessoa começou naquele grupo)
-function mediaSemanal(grupo, iniReferencia) {
-    const primeira = window.atividades.primeiraData(grupo);
-    if (!primeira) return null;
-    const semanas = [1, 2, 3, 4].map(i => mais(iniReferencia, -7 * i)).filter(ini => ini >= segundaDe(primeira));
-    if (!semanas.length) return null;
-    return semanas.reduce((t, ini) => t + window.atividades.kmPorGrupo(ini, mais(ini, 6)).grupos[grupo].total_m, 0) / semanas.length;
-}
-
-function metricasKm(ini) {
-    const hoje = hojeISO();
-    const fim = mais(ini, 6);
-    const passados = diasDaSemana(ini).filter(d => d <= hoje).length || 1;
-    const semana = window.atividades.kmPorGrupo(ini, fim);
-    const dia = window.atividades.kmPorGrupo(diaSel, diaSel);
-    return Object.keys(GRUPOS).map(id => {
-        const g = semana.grupos[id];
-        return {
-            id, ...g, dia_m: dia.grupos[id].total_m,
-            porTreino: g.treinos ? g.total_m / g.treinos : 0,
-            porDia: g.total_m / passados,
-            porSemana: mediaSemanal(id, ini)
-        };
+function saldosEntre(ini, fim) {
+    const base = gastoBase();
+    const porDia = {};
+    dados.refeicoes.forEach(r => { if (r.data >= ini && r.data <= fim) porDia[r.data] = (porDia[r.data] || 0) + r.kcal; });
+    // O dia de hoje só entra na conta quando fechar
+    return Object.entries(porDia).filter(([d]) => d < hojeISO()).sort(([a], [b]) => a.localeCompare(b)).map(([d, comeu]) => {
+        const gasto = base ? base + cardioKcal(d) : null;
+        return { d, comeu, gasto, saldo: gasto === null ? null : gasto - comeu };
     });
 }
 
-function htmlKm(s) {
-    const linhas = metricasKm(s.ini).filter(g => g.id !== "outros" || g.total_m || g.porSemana);
-    const aPe = s.km.grupos.corrida.total_m + s.km.grupos.caminhada.total_m;
+function htmlCurva(lista, i) {
+    if (lista.length < 2) return `<p class="pn-dica">A curva aparece a partir de dois dias fechados com registro.</p>`;
+    let soma = 0;
+    const pontos = lista.map(x => ({ d: x.d, v: soma += x.saldo }));
+    const L = 1000, A = 210, topo = 34, baixo = 26;
+    const total = Math.max(1, i.colunas.length > 1 ? diasEntre(i.ini, i.fim).length - 1 : 1);
+    const pos = Object.fromEntries(diasEntre(i.ini, i.fim).map((d, n) => [d, n]));
+    const max = Math.max(...pontos.map(p => p.v), 0), min = Math.min(...pontos.map(p => p.v), 0);
+    const x = d => 34 + pos[d] / total * (L - 90);
+    const y = v => topo + (max - v) / ((max - min) || 1) * (A - topo - baixo);
+    const linha = pontos.map((p, n) => `${n ? "L" : "M"}${x(p.d).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
+    const area = `${linha}L${x(pontos.at(-1).d).toFixed(1)},${y(0).toFixed(1)}L${x(pontos[0].d).toFixed(1)},${y(0).toFixed(1)}Z`;
+    // Números escritos: todos quando cabem; senão, espaçados, sempre com o último
+    let ultimo = Infinity;
+    const escrever = new Set();
+    [...pontos].reverse().forEach(p => { if (ultimo - x(p.d) >= 62) { escrever.add(p.d); ultimo = x(p.d); } });
     return `
-        <article class="card nut-bloco">
-            <div class="card-header">
-                <div><span class="card-label">KM DA SEMANA</span><h3>${km(aPe)} km a pé · ${km(s.km.grupos.bike.total_m)} km de bike</h3></div>
-                <div class="manage-actions">
-                    <button class="secondary-button" type="button" data-action="atv-esteira">+ Esteira</button>
-                    <button class="secondary-button" type="button" data-action="treino-aba" data-id="gps">Gravar GPS</button>
-                </div>
-            </div>
-            <div class="nut-km">
-                ${linhas.map(g => {
-                    const info = GRUPOS[g.id];
-                    const pct = g.total_m ? (g.rua_m / g.total_m) * 100 : 0;
-                    return `
-                    <div class="nut-grupo grupo-${g.id} ${g.total_m ? "" : "vazio"}">
-                        <div class="nut-grupo-topo"><span>${info.icone} ${info.nome}</span><strong>${km(g.total_m)}<i> km</i></strong></div>
-                        <div class="nut-divisao"><u style="width:${pct.toFixed(1)}%"></u><u class="b" style="width:${(g.total_m ? 100 - pct : 0).toFixed(1)}%"></u></div>
-                        <p><span>${info.rua} <b>${km(g.rua_m)}</b></span><span>${info.aparelho} <b>${km(g.aparelho_m)}</b></span></p>
-                        <dl>
-                            <div><dt>${esc(nomeDoDia(diaSel))}</dt><dd>${km(g.dia_m)}</dd></div>
-                            <div><dt>Por treino</dt><dd>${km(g.porTreino)}</dd></div>
-                            <div><dt>Por dia</dt><dd>${km(g.porDia)}</dd></div>
-                            <div><dt>Por semana</dt><dd>${g.porSemana === null ? "–" : km(g.porSemana)}</dd></div>
-                        </dl>
-                    </div>`;
-                }).join("")}
-            </div>
-            <p class="te-dica">Em km. "Por semana" é a média das 4 semanas completas anteriores.</p>
-        </article>`;
+        <div class="df-curva"><svg viewBox="0 0 ${L} ${A}" role="img" aria-label="${esc(`Déficit somado no período: ${numero(soma)} kcal`)}">
+            <defs><linearGradient id="dfArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--def)" stop-opacity=".42"/><stop offset="1" stop-color="var(--def)" stop-opacity="0"/></linearGradient></defs>
+            <line class="zero" x1="20" x2="${L - 20}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>
+            <path class="area" d="${area}"/><path class="linha" d="${linha}" pathLength="1"/>
+            ${pontos.map((p, n) => `<g><circle cx="${x(p.d).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${n === pontos.length - 1 ? 7 : 4}"><title>${esc(`${curta(p.d)}: ${numero(p.v)} kcal somadas`)}</title></circle>
+                ${escrever.has(p.d) ? `<text x="${x(p.d).toFixed(1)}" y="${(y(p.v) - 13).toFixed(1)}">${numero(p.v)}</text><text class="data" x="${x(p.d).toFixed(1)}" y="${A - 4}">${curta(p.d)}</text>` : ""}</g>`).join("")}
+        </svg></div>`;
 }
 
+const P = window.paineis;
+const periodo = P.criar("semana");
+let indicador = "km";              // km | tempo (painel de treino)
+const GRUPOS = {
+    corrida: { nome: "Corrida", cor: P.cor(1), aparelho: "esteira" },
+    caminhada: { nome: "Caminhada", cor: P.cor(3), aparelho: "esteira" },
+    bike: { nome: "Bike", cor: P.cor(2), aparelho: "ergométrica" },
+    outros: { nome: "Outros aparelhos", cor: P.cor(7), aparelho: "aparelho" }
+};
+const kmTxt = metros => numero(metros / 1000, metros >= 99950 ? 0 : 1);
+const horas = min => min < 60 ? `${Math.round(min)} min` : `${Math.floor(min / 60)}h${Math.round(min % 60) ? pad(Math.round(min % 60)) : ""}`;
 
-/* =========================================================
-   TELA: REFEIÇÕES DO DIA
-   ========================================================= */
+function diasEntre(ini, fim) {
+    const lista = [];
+    for (let d = ini; d <= fim; d = mais(d, 1)) lista.push(d);
+    return lista;
+}
+
+// Km de cada grupo, coluna por coluna (usado nos dois painéis)
+function linhasKm(i, todos) {
+    const kmCol = i.colunas.map(c => window.atividades.kmPorGrupo(c.ini, c.fim).grupos);
+    const soma = (id, campo) => kmCol.reduce((t, k) => t + k[id][campo], 0);
+    return Object.entries(GRUPOS).map(([id, g]) => ({
+        id, nome: g.nome, cor: g.cor, valores: kmCol.map(k => k[id].total_m), soma: soma(id, "total_m"), formato: kmTxt, total: kmTxt(soma(id, "total_m")),
+        nota: [["rua", "rua_m"], [g.aparelho, "aparelho_m"]].filter(([, campo]) => soma(id, campo)).map(([nome, campo]) => `${nome} ${kmTxt(soma(id, campo))}`).join(" · ")
+    })).filter(l => l.soma || (todos && l.id !== "outros"));
+}
+
+function htmlCaminho() {
+    const i = P.intervalo(periodo);
+    const agora = saldosEntre(i.ini, i.ate);
+    const antes = saldosEntre(i.anterior.ini, i.anterior.fim);
+    const temConta = !!gastoBase();
+    const soma = (l, campo) => l.reduce((t, x) => t + (x[campo] || 0), 0);
+    const media = (l, campo) => l.length ? Math.round(soma(l, campo) / l.length) : 0;
+    const total = soma(agora, "saldo");
+    const noAlvo = l => l.filter(x => { const m = metaDaSemana(segundaDe(x.d)); return m && x.comeu >= m * .85 && x.comeu <= m * 1.05; }).length;
+
+    // Cada coluna é a mesma conta da barra do dia: comeu embaixo, déficit aceso em cima
+    const col = i.colunas.map(c => {
+        const l = agora.filter(x => x.d >= c.ini && x.d <= c.fim);
+        const hoje = i.porDia && c.hoje ? totais(c.ini).kcal : 0;
+        return { comeu: l.length ? media(l, "comeu") : hoje, gasto: media(l, "gasto"), saldo: media(l, "saldo") };
+    });
+    const mil = i.tipo === "mes";
+    const txt = v => mil ? numero(v / 1000, 1) : numero(v);
+    const sinal = v => `${v < 0 ? "+" : ""}${txt(Math.abs(v))}`;
+    const quadro = P.quadro({
+        intervalo: i, selecionado: i.porDia ? diaSel : null, acaoColuna: "trn-coluna",
+        series: [
+            { nome: "Comida", cor: "var(--serie-kcal)", valores: col.map(c => c.gasto ? Math.min(c.comeu, c.gasto) : c.comeu) },
+            { nome: "Déficit", cor: "var(--def)", valores: col.map(c => Math.max(0, c.saldo)) },
+            { nome: "Acima do gasto", cor: "var(--ambar)", valores: col.map(c => Math.max(0, -c.saldo)) }
+        ],
+        formatoTopo: txt, rotulos: col.map(c => c.gasto ? sinal(c.saldo) : c.comeu ? txt(c.comeu) : ""),
+        rotuloTopo: `${mil ? "mil kcal" : "kcal"}${i.porDia ? " por dia" : ", média por dia"}. O número é o ${temConta ? "déficit" : "total"}`,
+        blocos: [
+            { titulo: mil ? "Calorias (em mil)" : "Calorias", linhas: [
+                { id: "comeu", nome: "Comeu", cor: "var(--serie-kcal)", valores: col.map(c => c.comeu), formato: txt, total: agora.length ? `${numero(media(agora, "comeu"))}<small>média</small>` : "–" },
+                ...(temConta ? [
+                    { id: "gastou", nome: "Gastou", cor: "var(--serie-tempo)", valores: col.map(c => c.gasto), formato: txt, total: agora.length ? `${numero(media(agora, "gasto"))}<small>média</small>` : "–" },
+                    { id: "saldo", nome: "Déficit", nota: "+ é acima do gasto", cor: "var(--def)", valores: col.map(c => c.saldo), formato: sinal, total: agora.length ? `${numero(Math.abs(total))}<small>${total >= 0 ? "somado" : "acima"}</small>` : "–" }] : [])
+            ] },
+            ...(linhasKm(i).length ? [{ titulo: "Treino (km)", linhas: linhasKm(i) }] : [])
+        ],
+        rodape: `<p class="pn-dica">${i.porDia ? "Clique em um dia para abrir as refeições dele." : `Clique em ${i.tipo === "tri" ? "uma semana" : "um mês"} para abrir o detalhe.`} Hoje entra na conta quando o dia fechar. Só contam dias com refeição registrada.</p>`
+    });
+
+    return `
+        <section class="card pn-principal df-caminho">
+            ${P.filtro(periodo, "trn")}
+            ${temConta ? `
+            <div class="df-somado">
+                <div><small>${total >= 0 ? "Déficit somado" : "Superávit somado"}</small><strong>${numero(Math.abs(total))}<em> kcal</em></strong>
+                    <p>${agora.length ? `em ${agora.length} ${agora.length === 1 ? "dia registrado" : "dias registrados"}${Math.abs(total) >= 770 ? `, perto de <b>${numero(Math.abs(total) / KCAL_POR_KG, 1)} kg</b> de gordura` : ""}` : "nenhum dia fechado com registro"}</p></div>
+                ${htmlCurva(agora, i)}
+            </div>` : ""}
+            ${P.numeros([
+                ...(temConta ? [{ nome: "Déficit médio", valor: agora.length ? sinalMedio(media(agora, "saldo")) : "–", unidade: "kcal/dia", atual: media(agora, "saldo"), anterior: agora.length && antes.length ? media(antes, "saldo") : null, formato: v => numero(v) }] : []),
+                { nome: "Comida, em média", valor: agora.length ? numero(media(agora, "comeu")) : "–", unidade: "kcal/dia", atual: media(agora, "comeu"), anterior: agora.length && antes.length ? media(antes, "comeu") : null, formato: v => numero(v) },
+                { nome: "Dias perto da meta", valor: noAlvo(agora), unidade: `de ${agora.length}`, nota: "entre 85% e 105% da meta" },
+                { nome: "Cardio, somado", valor: numero(diasEntre(i.ini, i.ate).reduce((t, d) => t + cardioKcal(d), 0)), unidade: "kcal", nota: pesoAtual() ? "GPS e aparelhos" : "informe seu peso" }
+            ])}
+            ${quadro}
+        </section>`;
+}
+
+const sinalMedio = v => `${v < 0 ? "+" : ""}${numero(Math.abs(v))}`;
 
 function htmlRefeicoes(iso) {
     const lista = refeicoesDe(iso);
     return `
-        <article class="card nut-bloco">
-            <div class="card-header">
-                <div><span class="card-label">REFEIÇÕES</span><h3>${esc(nomeDoDia(iso))}</h3></div>
-                <span class="count-badge">${lista.length}</span>
-            </div>
-            <div class="nut-lista">
-                ${lista.length ? lista.map((r, i) => `
-                    <div class="nut-refeicao">
-                        <span class="nut-hora"><i class="tom-${i % 4}"></i>${esc(String(r.horario || "--:--").slice(0, 5))}</span>
-                        <div><strong>${esc(r.relato)}</strong><small>P ${numero(r.proteinas_g)} g · C ${numero(r.carboidratos_g)} g · G ${numero(r.gorduras_g)} g${r.ajustada ? " · ajustada por você" : ""}</small></div>
-                        <b>${numero(r.kcal)}<i> kcal</i></b>
-                        <div class="manage-actions">
-                            <button class="edit-button" type="button" data-action="nut-editar" data-id="${esc(r.id)}">Editar</button>
-                            <button class="delete-button" type="button" data-action="nut-excluir" data-id="${esc(r.id)}" aria-label="Excluir ${esc(r.relato)}">×</button>
-                        </div>
-                    </div>`).join("") : vazio("Nada registrado neste dia. Conte o que comeu no campo acima.")}
-            </div>
-        </article>`;
+        <section class="card pn-painel">
+            <header><div><h3>Refeições: ${esc(nomeDoDia(iso).toLowerCase())}</h3><p>${lista.length ? `${numero(somar(lista, "kcal"))} kcal em ${lista.length} ${lista.length === 1 ? "registro" : "registros"}` : "Nada registrado neste dia"}</p></div></header>
+            ${lista.map(r => `
+                <div class="pn-item"><i style="background:var(--serie-kcal)"></i>
+                    <div><strong>${esc(r.relato)}</strong><small>${horaDe(r) ? `${esc(horaDe(r))} · ` : ""}proteína ${numero(r.proteinas_g)} g, carboidrato ${numero(r.carboidratos_g)} g, gordura ${numero(r.gorduras_g)} g</small></div>
+                    <b>${numero(r.kcal)} kcal</b>
+                    <div class="manage-actions"><button class="edit-button" type="button" data-action="nut-editar" data-id="${esc(r.id)}">Editar</button>
+                        <button class="delete-button" type="button" data-action="nut-excluir" data-id="${esc(r.id)}" aria-label="Excluir ${esc(r.relato)}">×</button></div>
+                </div>`).join("")}
+        </section>`;
+}
+
+/* =========================================================
+   TELA: PAINEL DE TREINO
+   ========================================================= */
+
+// Polichinelo, corda, prancha... Só tempo, sem km. Entra nas horas treinadas.
+const TREINO_CASA = "Treino em casa";
+
+function registrarTreinoCasa() {
+    window.abrirFormularioTE({
+        titulo: TREINO_CASA,
+        texto: "Polichinelo, corda, prancha, agachamento… Conta só o tempo e entra nas suas horas treinadas.",
+        botao: "Treinei ✓",
+        campos: [
+            { nome: "obs", rotulo: "O que você fez", valor: "", placeholder: "Ex.: polichinelo, corda e prancha" },
+            { nome: "data", rotulo: "Data (ou primeiro dia)", tipo: "date", obrigatorio: true, valor: diaSel || hojeISO() },
+            { nome: "ate", rotulo: "Repetir todos os dias até", tipo: "date", valor: "" },
+            { nome: "duracao", rotulo: "Tempo por dia (min)", tipo: "number", min: 1, passo: 1, obrigatorio: true, valor: 20 }
+        ],
+        aoSalvar: v => {
+            if (v.data > hojeISO()) return "A data não pode passar de hoje.";
+            if (!(v.duracao > 0 && v.duracao <= 1440)) return "Informe o tempo em minutos.";
+            if (v.ate && v.ate !== v.data) {
+                const r = window.treinoEstudo.registrarTreinoPeriodo({ tipo: TREINO_CASA, duracao: v.duracao, inicio: v.data, fim: v.ate, obs: v.obs });
+                if (r.erro) return r.erro;
+                if (!r.feitos) return "Todos esses dias já têm treino em casa registrado.";
+            } else {
+                window.treinoEstudo.registrarTreinoDireto({ tipo: TREINO_CASA, duracao: v.duracao, data: v.data, obs: v.obs });
+            }
+            irPara(v.data);
+        }
+    });
+}
+
+function htmlQuadroTreino() {
+    const i = P.intervalo(periodo);
+    const a = i.anterior;
+    const sessoes = window.getTreinos().sessoes;
+    const entre = (ini, fim) => sessoes.filter(s => s.data >= ini && s.data <= fim);
+    const minutos = lista => lista.reduce((t, s) => t + (Number(s.duracao) || 0), 0);
+    const kmAgora = window.atividades.kmPorGrupo(i.ini, i.ate).grupos;
+    const kmAntes = window.atividades.kmPorGrupo(a.ini, a.fim).grupos;
+    const treinos = entre(i.ini, i.ate);
+    const antes = entre(a.ini, a.fim);
+    const metros = v => `${kmTxt(v)} km`;
+
+    const grupos = linhasKm(i, true);
+    const tipos = {};
+    entre(i.ini, i.fim).forEach(s => {
+        const chave = chaveTexto(s.tipo);
+        tipos[chave] = tipos[chave] || { nome: s.tipo, valores: i.colunas.map(() => 0), soma: 0 };
+        const c = i.colunas.findIndex(x => s.data >= x.ini && s.data <= x.fim);
+        if (c >= 0) tipos[chave].valores[c] += Number(s.duracao) || 0;
+        tipos[chave].soma += Number(s.duracao) || 0;
+    });
+    // Treino em casa fica sempre à vista, mesmo zerado
+    const casa = chaveTexto(TREINO_CASA);
+    tipos[casa] = tipos[casa] || { nome: TREINO_CASA, valores: i.colunas.map(() => 0), soma: 0 };
+    const linhas = Object.values(tipos).sort((x, y) => y.soma - x.soma);
+    const minTxt = v => i.porDia ? String(Math.round(v)) : horas(v);
+    const topo = indicador === "km"
+        ? { series: grupos, formatoTopo: kmTxt, rotuloTopo: i.porDia ? "km por dia" : i.tipo === "tri" ? "km por semana" : "km por mês" }
+        : { series: [{ nome: "Tempo de treino", cor: "var(--serie-tempo)", valores: i.colunas.map((_, c) => linhas.reduce((t, l) => t + l.valores[c], 0)) }], formatoTopo: minTxt, rotuloTopo: i.porDia ? "minutos por dia" : "tempo de treino" };
+
+    return `
+        <section class="card pn-principal">
+            ${P.filtro(periodo, "trn", `
+                <div class="pn-segmento" role="group" aria-label="Indicador do gráfico">
+                    ${[["km", "Km"], ["tempo", "Tempo"]].map(([id, nome]) => `<button type="button" data-action="trn-indicador" data-id="${id}" aria-pressed="${indicador === id}">${nome}</button>`).join("")}
+                </div>`)}
+            ${P.numeros([
+                ...["corrida", "caminhada", "bike"].map(id => ({ nome: GRUPOS[id].nome, cor: GRUPOS[id].cor, valor: kmTxt(kmAgora[id].total_m), unidade: "km", atual: kmAgora[id].total_m, anterior: kmAntes[id].total_m, formato: metros })),
+                { nome: "Treinos", valor: treinos.length, atual: treinos.length, anterior: antes.length, formato: v => String(v) },
+                { nome: "Tempo de treino", valor: horas(minutos(treinos)), atual: minutos(treinos), anterior: minutos(antes), formato: horas }
+            ])}
+            ${P.quadro({ intervalo: i, selecionado: i.porDia ? diaSel : null, acaoColuna: "trn-coluna", ...topo, blocos: [
+                { titulo: "Distância (km)", linhas: grupos },
+                ...(linhas.length ? [{ titulo: `Treinos (${i.porDia ? "minutos" : "tempo"})`, linhas: linhas.map(l => ({ id: l.nome, nome: l.nome, cor: "var(--serie-tempo)", valores: l.valores, formato: minTxt, total: horas(l.soma) })) }] : [])
+            ] })}
+            <p class="pn-dica">${i.porDia ? "Clique em um dia para ver e registrar o que aconteceu nele." : `Clique em ${i.tipo === "tri" ? "uma semana" : "um mês"} para abrir o detalhe.`}</p>
+        </section>`;
+}
+
+
+/* =========================================================
+   TELA: O DIA ESCOLHIDO E AS MÉDIAS DE KM
+   ========================================================= */
+
+function htmlDia(iso) {
+    const treinos = window.getTreinos().sessoes.filter(s => s.data === iso);
+    const planejados = iso === hojeISO() ? window.resumoTreino().planoHoje.filter(p => !p.feito) : [];
+    return `
+        <section class="card pn-painel">
+            <header><div><h3>${esc(nomeDoDia(iso))}</h3><p>${treinos.length ? `${treinos.length} ${treinos.length === 1 ? "treino" : "treinos"}, ${horas(treinos.reduce((t, s) => t + (Number(s.duracao) || 0), 0))}` : "Nenhum treino registrado"}</p></div>
+                <div class="manage-actions"><button class="secondary-button" type="button" data-action="trn-novo" data-id="atv-esteira">+ Esteira</button><button class="secondary-button" type="button" data-action="trn-novo" data-id="te-treino-avulso">+ Treino</button><button class="secondary-button" type="button" data-action="trn-casa">+ Treino em casa</button></div></header>
+            ${treinos.map(s => `
+                <div class="pn-item"><i style="background:var(--serie-tempo)"></i>
+                    <div><strong>${esc(s.tipo)}</strong><small>treino${s.obs ? ` · ${esc(s.obs)}` : ""}</small></div>
+                    <b>${horas(Number(s.duracao) || 0)}</b>
+                    <div class="manage-actions"><button class="edit-button" type="button" data-action="te-sessao-editar" data-id="${esc(s.id)}">Editar</button>
+                        <button class="delete-button" type="button" data-action="te-sessao-excluir" data-id="${esc(s.id)}" aria-label="Excluir">×</button></div>
+                </div>`).join("")}
+            ${planejados.map(p => `
+                <div class="pn-item planejado"><i style="border-color:var(--serie-tempo)"></i>
+                    <div><strong>${esc(p.tipo)}</strong><small>planejado${p.horario ? ` para ${esc(p.horario)}` : ""}</small></div>
+                    <b>${horas(Number(p.duracao) || 0)}</b>
+                    <button class="complete-button" type="button" data-action="te-treino-feito" data-id="${esc(p.id)}">✓ Treinei</button>
+                </div>`).join("")}
+        </section>`;
+}
+
+// Média das últimas 4 semanas completas (desde que a pessoa começou naquele grupo)
+function mediaSemanal(grupo) {
+    const primeira = window.atividades.primeiraData(grupo);
+    if (!primeira) return null;
+    const atual = segundaDe(hojeISO());
+    const semanas = [1, 2, 3, 4].map(n => mais(atual, -7 * n)).filter(ini => ini >= segundaDe(primeira));
+    if (!semanas.length) return null;
+    return semanas.reduce((t, ini) => t + window.atividades.kmPorGrupo(ini, mais(ini, 6)).grupos[grupo].total_m, 0) / semanas.length;
+}
+
+function htmlMedias() {
+    const i = P.intervalo(periodo);
+    const g = window.atividades.kmPorGrupo(i.ini, i.ate).grupos;
+    const linhas = Object.keys(GRUPOS).filter(id => id !== "outros" || g.outros.total_m);
+    const v = metros => metros ? kmTxt(metros) : "–";
+    return `
+        <section class="card pn-painel">
+            <header><div><h3>Médias de km</h3><p>${i.nome}, por grupo</p></div>
+                <button class="secondary-button" type="button" data-action="treino-aba" data-id="gps">Gravar com GPS</button></header>
+            <div class="pn-tabela"><table>
+                <thead><tr><th></th><th>Rua</th><th>Esteira ou aparelho</th><th>Por treino</th><th>Por dia</th><th>Por semana</th></tr></thead>
+                <tbody>${linhas.map(id => `<tr><th><i style="background:${GRUPOS[id].cor}"></i>${GRUPOS[id].nome}</th>
+                    <td>${v(g[id].rua_m)}</td><td>${v(g[id].aparelho_m)}</td><td>${v(g[id].treinos ? g[id].total_m / g[id].treinos : 0)}</td><td>${v(g[id].total_m / i.dias)}</td><td>${v(mediaSemanal(id))}</td></tr>`).join("")}</tbody>
+            </table></div>
+            <p class="pn-dica">“Por semana” é a média das 4 últimas semanas completas, em qualquer período.</p>
+        </section>`;
 }
 
 
@@ -1082,92 +1233,92 @@ function htmlRefeicoes(iso) {
    ========================================================= */
 
 function prepararSelecao() {
-    const hoje = hojeISO();
-    if (!diaSel || diaSel > hoje) diaSel = hoje;
-    if (!semanaIni) semanaIni = segundaDe(diaSel);
+    const i = P.intervalo(periodo);
+    if (!diaSel || diaSel < i.ini || diaSel > i.ate) diaSel = i.ate;
 }
 
-function renderizarDashboard() {
-    const alvo = $u("dashConteudo");
-    if (!alvo || !window.atividades?.kmPorGrupo) return;
-    if (!$u("view-treino")?.classList.contains("active-view") || alvo.hidden) return;
-    prepararSelecao();
+function irPara(iso) {
+    diaSel = iso;
+    periodo.irPara(iso);
+}
 
+const naTela = view => $u(view)?.classList.contains("active-view");
+
+function renderizarDashboard() {
+    if (!window.atividades?.kmPorGrupo) return;
+    prepararSelecao();
+    if (naTela("view-treino")) renderizarTreinos();
+    if (naTela("view-deficit")) renderizarDeficit();
+}
+
+function renderizarTreinos() {
+    const alvo = $u("dashConteudo");
+    if (!alvo || alvo.hidden) return;
+    alvo.innerHTML = `${htmlQuadroTreino()}<div class="pn-dupla">${htmlDia(diaSel)}${htmlMedias()}</div>`;
+    P.rolagem(alvo, `treino-${periodo.tipo}-${periodo.ref}`);
+}
+
+function renderizarDeficit() {
+    const alvo = $u("deficitConteudo");
+    if (!alvo) return;
     const ativo = document.activeElement;
     const foco = ativo && alvo.contains(ativo) && ativo.id
         ? { id: ativo.id, inicio: ativo.type === "number" ? null : ativo.selectionStart } : null;
 
-    const s = resumoDaSemana(semanaIni);
-    const meta = metaDaSemana(semanaIni);
-    const t = totais(diaSel);
-    const pronto = ["pronto", "offline"].includes(dados.situacao);
-
-    const topo = !pronto ? `
-        <article class="card nut-heroi nut-espera"><p>${{
-            "sem-tabelas": "Falta criar as tabelas de nutrição. No Supabase, abra o SQL Editor e rode o arquivo <b>gideon-nutricao.sql</b>. Depois, recarregue esta página.",
-            carregando: "Carregando suas refeições…"
-        }[dados.situacao] || "Entre na sua conta para registrar refeições."}</p></article>` : `
-        <article class="card nut-heroi">
-            <div class="nut-hoje-lado">
-                <div class="nut-heroi-topo">
-                    <div><span class="card-label">CALORIAS</span><h3>${esc(nomeDoDia(diaSel))}</h3></div>
-                    <button class="secondary-button" type="button" data-action="nut-meta">${dados.meta ? "Ajustar meta" : "Definir meta"}</button>
-                </div>
-                <div class="nut-anel-linha">
-                    ${htmlAnel(diaSel, meta)}
-                    <div class="nut-resumo">
-                        <div class="nut-ingerido"><strong>${numero(t.kcal)}</strong><span>${meta ? `de ${numero(meta)} kcal` : "kcal ingeridas"}</span></div>
-                        ${htmlMacros(t)}
-                    </div>
-                </div>
-                ${fraseDoDia(diaSel, t, meta)}
-            </div>
-            <div class="nut-conversa">
-                ${rascunho ? htmlRevisar() : htmlContar()}
-                <div class="form-message ${aviso?.erro ? "error" : "success"}" role="status">${aviso ? esc(aviso.texto) : ""}</div>
-            </div>
-        </article>`;
+    if (!["pronto", "offline"].includes(dados.situacao)) {
+        alvo.innerHTML = `<section class="df-heroi"><div class="df-topo df-montar"><div><p class="df-legenda">Seu déficit calórico</p>${{
+            "sem-tabelas": `<h3>Falta um passo no Supabase</h3><p>As tabelas de alimentação ainda não existem. Abra o SQL Editor do projeto, rode o arquivo gideon-nutricao.sql e recarregue esta página.</p>`,
+            carregando: `<h3>Carregando suas refeições…</h3>`
+        }[dados.situacao] || `<h3>Entre na sua conta para começar</h3>`}</div>${dados.situacao === "sem-tabelas" ? `<button class="df-botao grande" type="button" data-action="nut-recarregar">Já rodei, tentar de novo</button>` : ""}</div></section>`;
+        return;
+    }
 
     alvo.innerHTML = `
-        ${dados.situacao === "offline" ? `<p class="nut-faixa">Sem conexão com a nuvem. Mostrando a última cópia deste aparelho. <button class="text-button nut-inline" type="button" data-action="nut-recarregar">Tentar de novo</button></p>` : ""}
-        ${topo}
-        <div class="nut-colunas">${htmlSemana(s)}${pronto ? htmlRefeicoes(diaSel) : ""}</div>
-        ${htmlKm(s)}
-        <p class="nut-rodape">Calorias e gastos são estimativas e não substituem a orientação de um nutricionista ou médico.</p>`;
+        ${dados.situacao === "offline" ? `<p class="pn-aviso">Sem conexão com a nuvem. Mostrando a última cópia deste aparelho. <button type="button" data-action="nut-recarregar">Tentar de novo</button></p>` : ""}
+        <section class="df-heroi">
+            <div id="nutHeroi">${htmlHeroi()}</div>
+            ${rascunho ? htmlRevisar() : htmlContar()}
+            <div class="form-message ${aviso?.erro ? "error" : "success"}" role="status">${aviso ? esc(aviso.texto) : ""}</div>
+        </section>
+        ${htmlCaminho()}
+        ${htmlRefeicoes(diaSel)}
+        <p class="nut-rodape">Calorias, gasto e equivalência em kg são estimativas: o corpo varia, e água muda o peso. Não substituem um nutricionista ou médico.</p>`;
+    P.rolagem(alvo, `deficit-${periodo.tipo}-${periodo.ref}`);
 
     const relato = $u("nutRelato");
-    relato?.addEventListener("input", e => { textoRelato = e.target.value; });
+    const crescer = () => { relato.style.height = "auto"; relato.style.height = `${Math.min(relato.scrollHeight + 2, 180)}px`; };
+    if (relato) crescer();
+    relato?.addEventListener("input", e => { textoRelato = e.target.value; crescer(); });
     relato?.addEventListener("keydown", e => {
-        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); estimar(); }
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); estimar(); }
     });
     $u("nutTotal")?.addEventListener("change", e => {
-        const novo = limitar(e.target.value, 0, 10000);
-        const atual = rascunho ? rascunho.itens.reduce((x, i) => x + i.kcal * i.fator, 0) : 0;
         if (!rascunho) return;
+        const novo = limitar(e.target.value, 0, 10000);
+        const atual = rascunho.itens.reduce((x, i) => x + i.kcal * i.fator, 0);
         if (atual && novo) {
             rascunho.itens.forEach(i => { i.fator *= novo / atual; });
             rascunho.ajustada = true;
         }
-        // Atualiza só os números: trocar a tela aqui engoliria o clique em "Registrar"
-        alvo.querySelector(".nut-anel").outerHTML = htmlAnel(diaSel, meta);
+        atualizarHeroi();
         alvo.querySelectorAll(".nut-passo b").forEach((b, n) => { b.textContent = numero(rascunho.itens[n].kcal * rascunho.itens[n].fator); });
         e.target.value = totalRascunho().kcal;
     });
 
     if (foco && $u(foco.id)) {
         const el = $u(foco.id);
-        el.focus();
+        el.focus({ preventScroll: true });
         if (foco.inicio !== null) { try { el.setSelectionRange(foco.inicio, foco.inicio); } catch (e) { /* campo sem cursor */ } }
     }
     animarConta(alvo.querySelector("[data-conta]"));
 }
 
-// O número do centro corre até o valor novo
+// O número principal corre até o valor novo
 function animarConta(el) {
     if (!el) return;
     const fim = Number(el.dataset.conta);
-    const ini = anelAnterior.kcal;
-    anelAnterior.kcal = fim;
+    const ini = contaAnterior;
+    contaAnterior = fim;
     if (ini === fim || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const t0 = performance.now();
     const passo = agora => {
@@ -1194,9 +1345,9 @@ function renderizarNoPainelDoDia() {
     alvo.insertAdjacentHTML("afterbegin", `
         <div class="compact-item nut-mini">
             <div class="te-cresce">
-                <span class="tag">Calorias</span>
+                <span class="tag">Déficit calórico</span>
                 <strong>${numero(t.kcal)}${meta ? ` de ${numero(meta)} kcal` : " kcal"}</strong>
-                ${meta ? `<small>${resta >= 0 ? `restam ${numero(resta)}` : `${numero(-resta)} acima da meta`}</small><div class="barra"><i style="width:${Math.min(100, (t.kcal / meta) * 100).toFixed(1)}%"></i></div>` : ""}
+                ${meta ? `<small>${resta >= 0 ? `ainda pode comer ${numero(resta)}` : `${numero(-resta)} acima da meta`}${contasDoDia(hojeISO()).gasto ? `, ${(() => { const c = contasDoDia(hojeISO()); const v = Math.round(c.gasto - Math.max(c.meta, c.comeu.kcal)); return v >= 0 ? `com déficit de ${numero(v)}` : `${numero(-v)} acima do gasto`; })()}` : ""}</small><div class="barra"><i style="width:${Math.min(100, (t.kcal / meta) * 100).toFixed(1)}%"></i></div>` : ""}
             </div>
             <button class="mini-complete" type="button" data-action="nut-abrir" title="Registrar refeição" aria-label="Registrar refeição">+</button>
         </div>`);
@@ -1214,14 +1365,15 @@ function mexerFator(n, passo) {
     rascunho.ajustada = true;
 }
 
-function mudarSemana(passo) {
-    const atual = segundaDe(hojeISO());
-    const nova = passo === 0 ? atual : mais(semanaIni, 7 * passo);
-    if (nova > atual) return;
-    semanaIni = nova;
-    diaSel = nova === atual ? hojeISO() : mais(nova, 6);
-    buscarSemanaAntiga(nova);
+function carregarPeriodo() {
+    diaSel = null;
+    aviso = null;
+    if (rascunho) rascunho.data = P.intervalo(periodo).ate;
+    buscarDesde(P.intervalo(periodo).anterior.ini);
 }
+
+// Tela própria no menu
+views.deficit = "view-deficit";
 
 Object.assign(acoes, {
     "nut-voz": () => ditar(),
@@ -1236,10 +1388,24 @@ Object.assign(acoes, {
     "nut-editar": id => editarRefeicao(id),
     "nut-excluir": id => { excluirRefeicao(id); },
     "nut-meta": () => abrirMeta(),
-    "nut-dia": iso => { diaSel = iso; if (rascunho) rascunho.data = iso; aviso = null; },
-    "nut-semana": passo => { mudarSemana(Number(passo)); aviso = null; },
+    "trn-tipo": id => { const dia = diaSel; periodo.irPara(dia || hojeISO()); periodo.mudarTipo(id); carregarPeriodo(); if (dia) diaSel = dia; if (rascunho && dia) rascunho.data = dia; },
+    "trn-mover": n => { periodo.mover(Number(n)); carregarPeriodo(); },
+    "trn-casa": () => registrarTreinoCasa(),
+    // Abre o formulário já na data do dia escolhido
+    "trn-novo": qual => {
+        acoes[qual]();
+        const campo = document.querySelector("#teModal [name=data]");
+        if (campo) campo.value = diaSel;
+    },
+    "trn-indicador": id => { indicador = id; },
+    "trn-coluna": iso => {
+        if (!P.intervalo(periodo).porDia) { periodo.abrir(iso); carregarPeriodo(); return; }
+        diaSel = iso;
+        aviso = null;
+        if (rascunho) rascunho.data = iso;
+    },
     "nut-recarregar": () => { carregar(); },
-    "nut-abrir": () => { diaSel = hojeISO(); semanaIni = segundaDe(diaSel); window.atividades.abrirAba("dash"); switchView("treino"); setTimeout(() => $u("nutRelato")?.focus(), 50); }
+    "nut-abrir": () => { irPara(hojeISO()); switchView("deficit"); setTimeout(() => $u("nutRelato")?.focus(), 50); }
 });
 
 window.renderizadoresExtras = window.renderizadoresExtras || [];
@@ -1282,6 +1448,10 @@ function contextoGideon() {
                 refeicoes: refeicoesDe(hoje).map(r => ({ horario: String(r.horario || "").slice(0, 5) || null, relato: r.relato, kcal: r.kcal }))
             },
             ultimos_7_dias: [7, 6, 5, 4, 3, 2, 1].map(i => mais(hoje, -i)).map(iso => ({ data: iso, kcal: totais(iso).kcal, registrou: !!totais(iso).n })).filter(d => d.registrou),
+            deficit: gastoBase() ? {
+                gasto_estimado_hoje: contasDoDia(hoje).gasto, deficit_de_hoje_se_fechar_na_meta: meta ? Math.round(contasDoDia(hoje).gasto - Math.max(meta, t.kcal)) : null,
+                somado_na_semana: Math.round(saldosEntre(ini, hoje).reduce((x, d) => x + d.saldo, 0)), dias_fechados_na_semana: saldosEntre(ini, hoje).length
+            } : "perfil incompleto: peso, altura, ano de nascimento e sexo",
             aguardando_confirmacao: rascunho ? { relato: rascunho.relato, kcal: totalRascunho().kcal } : null,
             memoria: {
                 preferencias: dados.meta?.preferencias || null,
@@ -1302,6 +1472,7 @@ window.gideonExtras = {
     regras: `- Você também trata de alimentação (calorias, refeições) e dos km percorridos (corrida, caminhada, bike; rua e esteira). Fale dos km sempre por grupo, sem somar bike com corrida ou caminhada.
 - Quando a pessoa contar o que comeu, chame estimar_refeicao com os itens e as calorias estimadas em porções brasileiras realistas (se estiver em refeicoes_frequentes, use aquele valor). Isso NÃO salva: diga o total e quanto restaria, e pergunte se pode registrar. Só chame confirmar_refeicao depois de a pessoa dizer que sim.
 - Calorias são estimativas: use "cerca de". Nunca julgue, elogie por comer pouco, sugira pular refeição, jejum, compensar com exercício ou ficar abaixo de 1.200 kcal. Se a pessoa falar em purgar, compulsão, culpa intensa ou medo de comer, não dê números nem metas: acolha e sugira conversar com um profissional de saúde.
+- Exercícios em casa (polichinelo, corda, prancha, abdominal, agachamento e parecidos): use registrar_treino, ou registrar_treino_periodo para vários dias, com tipo exatamente "Treino em casa" e os exercícios em observacao. Conta só o tempo, sem km; se faltar o tempo, pergunte.
 - Se a pessoa disser quantos km fez na esteira, chame registrar_esteira (não use registrar_treino). Se não ficar claro se correu ou caminhou, ou faltar o tempo, pergunte.`,
     ferramentas: [
         {
@@ -1358,10 +1529,8 @@ window.gideonExtras = {
             const novo = novoRascunho({ relato: relato || "Refeição", itens, confianca, observacoes, data: iso, horario: normalizarHorario(horario) || "" });
             if (!novo.itens.length) return erroG("nenhum alimento identificado");
             rascunho = novo;
-            diaSel = iso;
-            semanaIni = segundaDe(iso);
-            window.atividades.abrirAba("dash");
-            switchView("treino");
+            irPara(iso);
+            switchView("deficit");
             const kcal = totalRascunho().kcal;
             const meta = metaAtual();
             return okG(`estimativa de ${kcal} kcal, aguardando confirmação${meta ? `; o dia ficaria em ${Math.round(totais(iso).kcal + kcal)} de ${meta} kcal` : ""}`);

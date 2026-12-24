@@ -8,8 +8,8 @@
    - Faixa dos últimos 14 dias: treinou, faltou ou extra.
 
    ESTUDO (abas)
-   - Visão geral (dashboard): meta da semana, minutos por dia, cronômetro,
-     matérias, próximas datas, constância de 12 semanas, plano e histórico.
+   - Painel: quadro por período (dias x matérias), números do período,
+     cronômetro, dia escolhido, provas e entregas, horários fixos.
    - Matérias: meta, horas, tópicos e próximas datas.
    - Provas: data, horário, o que cai, peso e nota.
    - Trabalhos: entrega, etapas e colunas A fazer / Em andamento / Entregue.
@@ -22,7 +22,7 @@
 const CHAVE_TREINOS = "personalOS_treinos";
 const CHAVE_ESTUDOS = "personalOS_estudos";
 
-const TIPOS_TREINO = ["Musculação", "Corrida", "Caminhada", "Funcional", "Bike", "Natação", "Pilates", "Yoga", "Alongamento"];
+const TIPOS_TREINO = ["Musculação", "Treino em casa", "Corrida", "Caminhada", "Funcional", "Bike", "Natação", "Pilates", "Yoga", "Alongamento"];
 const TIPOS_DATA_ESTUDO = ["Prova", "Entrega de trabalho", "Apresentação", "Outro"];
 
 (() => {
@@ -471,11 +471,18 @@ function registrarEstudo(materiaId = "", sessaoId = null, opcoes = {}) {
         botao: sessao ? "Salvar" : "Estudei ✓",
         campos: [
             { nome: "materiaId", rotulo: "Matéria", tipo: "select", obrigatorio: true, opcoes: opcoesMaterias(), valor: sessao?.materiaId || materiaId },
-            { nome: "data", rotulo: "Data", tipo: "date", obrigatorio: true, valor: sessao?.data || hojeISO() },
-            { nome: "duracao", rotulo: "Tempo estudado (min)", tipo: "number", min: 1, passo: 5, obrigatorio: true, valor: sessao?.duracao ?? opcoes.duracao ?? 50 },
+            { nome: "data", rotulo: sessao || opcoes.doCronometro ? "Data" : "Data (ou primeiro dia)", tipo: "date", obrigatorio: true, valor: sessao?.data || opcoes.data || hojeISO() },
+            ...(sessao || opcoes.doCronometro ? [] : [{ nome: "ate", rotulo: "Repetir todos os dias até", tipo: "date", valor: "" }]),
+            { nome: "duracao", rotulo: "Tempo por dia (min)", tipo: "number", min: 1, passo: 5, obrigatorio: true, valor: sessao?.duracao ?? opcoes.duracao ?? 50 },
             { nome: "obs", rotulo: "O que estudou", tipo: "textarea", linhas: 2, valor: sessao?.obs || "", placeholder: "Ex.: exercícios do capítulo 3" }
         ],
         aoSalvar: v => {
+            if (v.ate && v.ate !== v.data) {
+                const r = registrarEstudoPeriodo({ materiaId: v.materiaId, duracao: v.duracao, inicio: v.data, fim: v.ate, obs: v.obs });
+                if (r.erro) return r.erro;
+                if (!r.feitos) return "Todos esses dias já têm essa matéria registrada.";
+                return;
+            }
             const dados = getEstudos();
             if (sessao) {
                 const alvo = dados.sessoes.find(s => s.id === sessao.id);
@@ -984,39 +991,6 @@ window.resumoEstudo = resumoEstudo;
    TELA: TREINO
    ========================================================= */
 
-function faixa14Dias() {
-    const { plano, sessoes } = getTreinos();
-    const hoje = hojeISO();
-    let html = "";
-
-    for (let i = 13; i >= 0; i--) {
-        const dia = somarDias(new Date(), -i);
-        const iso = hojeISO(dia);
-        const planejado = plano.some(p => rodaNoDia(p, dia));
-        const feitos = sessoes.filter(s => s.data === iso);
-        let estado = "livre";
-        let dica = "Sem treino planejado";
-
-        if (feitos.length) {
-            estado = planejado ? "feito" : "extra";
-            dica = `${feitos.map(f => `${f.tipo} ${formatarMinutos(f.duracao)}`).join(", ")}${planejado ? "" : " (extra)"}`;
-        } else if (planejado && iso < hoje) {
-            estado = "faltou";
-            dica = "Planejado e não registrado";
-        } else if (planejado) {
-            estado = "pendente";
-            dica = "Planejado para hoje";
-        }
-
-        html += `
-            <div class="dia-treino ${estado}" title="${esc(`${DIAS_SEMANA[dia.getDay()]}, ${dataCurta(iso)} · ${dica}`)}">
-                <span>${pad(dia.getDate())}</span>
-                <i></i>
-            </div>`;
-    }
-    return html;
-}
-
 function renderizarTreino() {
     const alvo = document.getElementById("treinoConteudo");
     if (!alvo) return;
@@ -1026,29 +1000,6 @@ function renderizarTreino() {
     const recentes = [...sessoes].sort((a, b) => (b.data + (b.em || "")).localeCompare(a.data + (a.em || ""))).slice(0, 12);
 
     alvo.innerHTML = `
-        <div class="te-stats">
-            <article class="card te-stat">
-                <span class="card-label">ESTA SEMANA</span>
-                <strong>${r.feitosSemana}<small> de ${r.planejadosSemana} planejados</small></strong>
-            </article>
-            <article class="card te-stat">
-                <span class="card-label">TEMPO NA SEMANA</span>
-                <strong>${formatarMinutos(r.minutosSemana)}</strong>
-            </article>
-            <article class="card te-stat">
-                <span class="card-label">ÚLTIMO TREINO</span>
-                <strong>${r.ultimo ? `${esc(r.ultimo.tipo)}<small> · ${dataCurta(r.ultimo.data)}</small>` : "<small>nenhum ainda</small>"}</strong>
-            </article>
-        </div>
-
-        <article class="card te-bloco">
-            <div class="card-header">
-                <div><span class="card-label">ÚLTIMOS 14 DIAS</span><h3>Treinou ou não</h3></div>
-                <div class="te-legenda"><span class="feito">treinou</span><span class="faltou">faltou</span><span class="extra">extra</span></div>
-            </div>
-            <div class="faixa-treino">${faixa14Dias()}</div>
-        </article>
-
         <div class="te-colunas">
             <article class="card te-bloco">
                 <div class="card-header">
@@ -1116,190 +1067,217 @@ function renderizarTreino() {
    ========================================================= */
 
 const ABAS_ESTUDO = [
-    ["geral", "Visão geral"],
+    ["geral", "Painel"],
     ["materias", "Matérias"],
     ["provas", "Provas"],
     ["trabalhos", "Trabalhos"],
     ["notas", "Anotações"]
 ];
 
-function htmlCronometro(r) {
-    const c = r.cronometro;
-    if (c) {
-        return `
-            <div class="crono ativo">
-                <span class="card-label">ESTUDANDO AGORA</span>
-                <strong class="crono-materia">${esc(nomeMateria(c.materiaId) || "Matéria")}</strong>
-                <div class="crono-tempo" data-cronometro-inicio="${esc(c.inicio)}">${formatarCronometro(Date.now() - new Date(c.inicio).getTime())}</div>
-                <div class="crono-acoes">
-                    <button class="save-button" type="button" data-action="te-crono-parar">■ Parar e salvar</button>
-                    <button class="secondary-button" type="button" data-action="te-crono-cancelar">Descartar</button>
-                </div>
-            </div>`;
-    }
-    return `
-        <div class="crono">
-            <span class="card-label">CRONÔMETRO</span>
-            <p class="te-dica">Inicie quando começar a estudar. Ao parar, o tempo vira um registro automaticamente.</p>
-            <button class="save-button" type="button" data-action="te-crono-iniciar">▶ Começar a estudar</button>
-        </div>`;
+const P = window.paineis;
+const periodoEstudo = P.criar("mes");
+let diaEstudo = null;
+let materiaIsolada = "";
+let ultimoLote = null;             // { lote, texto }: permite desfazer um registro de vários dias
+
+// A cor acompanha a matéria, não a posição no ranking
+function corDaMateria(id) {
+    const n = getEstudos().materias.findIndex(m => m.id === id);
+    return n >= 0 && n < 8 ? P.cor(n + 1) : "var(--serie-0)";
 }
 
-// Minutos de cada dia da semana atual (segunda a domingo)
-function minutosPorDia(sessoes) {
-    return Array.from({ length: 7 }, (_, i) => {
-        const iso = hojeISO(somarDias(inicioSemana(), i));
-        return { iso, min: sessoes.filter(s => s.data === iso).reduce((t, s) => t + (Number(s.duracao) || 0), 0) };
-    });
-}
-
-// Últimas 12 semanas: cada quadradinho é um dia
-function htmlConstancia(sessoes) {
+function nomeDiaEstudo(iso) {
     const hoje = hojeISO();
-    const porDia = {};
-    sessoes.forEach(s => { porDia[s.data] = (porDia[s.data] || 0) + (Number(s.duracao) || 0); });
-    const inicio = somarDias(inicioSemana(), -77);
-    let dias = 0;
-    const quadros = Array.from({ length: 84 }, (_, i) => {
-        const iso = hojeISO(somarDias(inicio, i));
-        const min = porDia[iso] || 0;
-        if (min) dias++;
-        const nivel = !min ? 0 : min < 30 ? 1 : min < 60 ? 2 : min < 120 ? 3 : 4;
-        return `<i class="n${nivel} ${iso > hoje ? "futuro" : ""} ${iso === hoje ? "hoje" : ""}" title="${dataCurta(iso)}: ${min ? formatarMinutos(min) : "sem estudo"}"></i>`;
-    }).join("");
-    return { dias, html: `<div class="est-mapa" role="img" aria-label="${dias} dias com estudo nas últimas 12 semanas">${quadros}</div>` };
+    return iso === hoje ? "Hoje" : iso === P.mais(hoje, -1) ? "Ontem" : `${DIAS_SEMANA[new Date(`${iso}T12:00`).getDay()]}, ${dataCurta(iso)}`;
+}
+
+function htmlAgora(r) {
+    const c = r.cronometro;
+    if (c) return `
+        <section class="card pn-agora ativo">
+            <div><small>Estudando agora</small><strong>${esc(nomeMateria(c.materiaId) || "Matéria")}</strong></div>
+            <div class="crono-tempo" data-cronometro-inicio="${esc(c.inicio)}">${formatarCronometro(Date.now() - new Date(c.inicio).getTime())}</div>
+            <div class="manage-actions"><button class="save-button" type="button" data-action="te-crono-parar">■ Parar e salvar</button>
+                <button class="secondary-button" type="button" data-action="te-crono-cancelar">Descartar</button></div>
+        </section>`;
+    if (!r.porMateria.length) return "";
+    return `
+        <section class="pn-comecar"><small>Estudar agora</small>
+            ${r.porMateria.map(m => `<button type="button" data-action="te-crono-iniciar" data-id="${esc(m.id)}"><i style="background:${corDaMateria(m.id)}"></i>▶ ${esc(m.nome)}</button>`).join("")}
+        </section>`;
+}
+
+function htmlDiaEstudo(iso, e, r) {
+    const sessoes = e.sessoes.filter(s => s.data === iso);
+    const plano = iso === hojeISO() ? r.planoHoje.filter(p => !p.feito) : [];
+    const total = sessoes.reduce((t, s) => t + (Number(s.duracao) || 0), 0);
+    return `
+        <section class="card pn-painel">
+            <header><div><h3>${esc(nomeDiaEstudo(iso))}</h3><p>${total ? `${formatarMinutos(total)} de estudo` : "Nenhum estudo registrado"}</p></div>
+                <button class="secondary-button" type="button" data-action="est-registrar-dia" data-id="${iso}">+ Registrar</button></header>
+            ${sessoes.map(s => `
+                <div class="pn-item"><i style="background:${corDaMateria(s.materiaId)}"></i>
+                    <div><strong>${esc(nomeMateria(s.materiaId) || "Sem matéria")}</strong><small>${s.origem === "cronometro" ? "cronômetro" : s.lote ? "registro de vários dias" : "registro manual"}${s.obs ? ` · ${esc(s.obs)}` : ""}</small></div>
+                    <b>${formatarMinutos(s.duracao)}</b>
+                    <div class="manage-actions"><button class="edit-button" type="button" data-action="te-estudo-editar" data-id="${esc(s.id)}">Editar</button>
+                        <button class="delete-button" type="button" data-action="te-estudo-excluir" data-id="${esc(s.id)}" aria-label="Excluir">×</button></div>
+                </div>`).join("")}
+            ${plano.map(p => `
+                <div class="pn-item planejado"><i style="border-color:${corDaMateria(p.materiaId)}"></i>
+                    <div><strong>${esc(nomeMateria(p.materiaId) || "Matéria")}</strong><small>planejado${p.horario ? ` para ${esc(p.horario)}` : ""}</small></div>
+                    <b>${formatarMinutos(p.duracao)}</b>
+                    <button class="complete-button" type="button" data-action="te-estudo-registrar" data-id="${esc(p.materiaId)}">✓ Estudei</button>
+                </div>`).join("")}
+        </section>`;
+}
+
+function htmlDatasEstudo(r) {
+    const hoje = hojeISO();
+    const datas = [
+        ...r.trabalhosAbertos.filter(t => t.entrega && t.entrega < hoje).map(t => ({ titulo: t.titulo, tipo: "Trabalho", materiaId: t.materiaId, data: t.entrega, progresso: progressoTrabalho(t) })),
+        ...r.proximas
+    ].slice(0, 5);
+    return `
+        <section class="card pn-painel">
+            <header><div><h3>Provas e entregas</h3><p>${datas.length ? "As mais próximas primeiro" : "Nada marcado"}</p></div>
+                <div class="manage-actions"><button class="secondary-button" type="button" data-action="te-prova-nova">+ Prova</button><button class="secondary-button" type="button" data-action="te-trab-novo">+ Trabalho</button></div></header>
+            ${datas.map(p => {
+                const dif = diferencaDias(p.data);
+                return `
+                <button class="pn-item pn-prazo ${dif <= 2 ? "perto" : ""}" type="button" data-action="te-aba" data-id="${p.tipo === "Prova" ? "provas" : "trabalhos"}">
+                    <i style="background:${corDaMateria(p.materiaId)}"></i>
+                    <span><strong>${esc(p.titulo)}</strong><small>${p.tipo}${nomeMateria(p.materiaId) ? ` de ${esc(nomeMateria(p.materiaId))}` : ""}${p.tipo === "Trabalho" ? ` · ${Math.round((p.progresso || 0) * 100)}% feito` : ""}</small></span>
+                    <b>${dif < 0 ? "atrasado" : dif === 0 ? "hoje" : dif === 1 ? "amanhã" : `${dif} dias`}<small>${dataCurta(p.data)}</small></b>
+                </button>`;
+            }).join("")}
+        </section>`;
 }
 
 function htmlAbaGeral(r) {
     const e = getEstudos();
-    const hoje = hojeISO();
-    const fracao = r.metaSemana ? Math.min(1, r.minutosSemana / r.metaSemana) : 0;
-    const falta = Math.max(0, r.metaSemana - r.minutosSemana);
-    const semana = minutosPorDia(e.sessoes);
-    const maior = Math.max(...semana.map(d => d.min), 1);
-    const volta = 2 * Math.PI * 70;
-    const recentes = [...e.sessoes].sort((a, b) => (b.data + (b.em || "")).localeCompare(a.data + (a.em || ""))).slice(0, 6);
-    const constancia = htmlConstancia(e.sessoes);
-    const topicos = r.porMateria.reduce((t, m) => ({ feitos: t.feitos + m.topicosFeitos, total: t.total + m.topicos.length }), { feitos: 0, total: 0 });
-    const materias = [...r.porMateria].sort((a, b) => (b.metaSemanalMin ? 1 : 0) - (a.metaSemanalMin ? 1 : 0) || a.progresso - b.progresso);
-    const atrasados = r.trabalhosAbertos.filter(t => t.entrega && t.entrega < hoje);
-    const datas = [
-        ...atrasados.map(t => ({ id: t.id, titulo: t.titulo, tipo: "Trabalho", materiaId: t.materiaId, data: t.entrega, progresso: progressoTrabalho(t), atrasado: true })),
-        ...r.proximas
-    ].slice(0, 5);
+    const i = P.intervalo(periodoEstudo);
+    if (materiaIsolada && !e.materias.some(m => m.id === materiaIsolada)) materiaIsolada = "";
+    if (!diaEstudo || diaEstudo < i.ini || diaEstudo > i.fim) diaEstudo = i.ate;
+
+    const vale = s => !materiaIsolada || s.materiaId === materiaIsolada;
+    const entre = (ini, fim) => e.sessoes.filter(s => vale(s) && s.data >= ini && s.data <= fim);
+    const minutos = lista => lista.reduce((t, s) => t + (Number(s.duracao) || 0), 0);
+    const diasCom = lista => new Set(lista.filter(s => Number(s.duracao)).map(s => s.data)).size;
+    const agora = entre(i.ini, i.ate);
+    const antes = entre(i.anterior.ini, i.anterior.fim);
+    const total = minutos(agora);
+    const dias = diasCom(agora);
+
+    const materias = e.materias.filter(m => !materiaIsolada || m.id === materiaIsolada).map(m => ({ id: m.id, nome: m.nome, meta: m.metaSemanalMin || 0 }));
+    const conhecidas = new Set(e.materias.map(m => m.id));
+    if (!materiaIsolada && entre(i.ini, i.fim).some(s => !conhecidas.has(s.materiaId))) materias.push({ id: "", nome: "Sem matéria", meta: 0 });
+    const linhas = materias.map(m => {
+        const dela = e.sessoes.filter(s => m.id ? s.materiaId === m.id : !conhecidas.has(s.materiaId));
+        const valores = i.colunas.map(c => minutos(dela.filter(s => s.data >= c.ini && s.data <= c.fim)));
+        const soma = valores.reduce((a, b) => a + b, 0);
+        return { ...m, cor: corDaMateria(m.id), valores, soma };
+    });
+
+    // Meta do período: metas semanais proporcionais aos dias do período inteiro
+    const diasPeriodo = i.tipo === "semana" ? 7 : i.dias;
+    const meta = Math.round(materias.reduce((t, m) => t + m.meta, 0) * diasPeriodo / 7);
+    const curto = v => i.porDia ? String(Math.round(v)) : formatarMinutos(v).replace(" min", "m");
 
     return `
-        <article class="card est-heroi">
-            <div class="est-semana">
-                <div class="est-anel" role="img" aria-label="${Math.round(fracao * 100)}% da meta da semana">
-                    <svg viewBox="0 0 170 170"><circle class="trilho" cx="85" cy="85" r="70"></circle>
-                        ${fracao ? `<circle class="valor" cx="85" cy="85" r="70" transform="rotate(-90 85 85)" stroke-dasharray="${(fracao * volta).toFixed(1)} ${volta.toFixed(1)}"></circle>` : ""}</svg>
-                    <div><strong>${formatarMinutos(r.minutosSemana)}</strong><small>${r.metaSemana ? `de ${formatarMinutos(r.metaSemana)}` : "na semana"}</small></div>
-                </div>
-                <div class="est-dias">
-                    <div class="est-frase"><span class="card-label">ESTA SEMANA</span>
-                        <h3>${!r.metaSemana ? "Defina metas nas matérias" : falta ? `Faltam ${formatarMinutos(falta)}` : "Meta da semana cumprida"}</h3></div>
-                    <div class="est-colunas">${semana.map((d, i) => `
-                        <div class="${d.iso === hoje ? "hoje" : ""}"><span><em>${d.min ? formatarMinutos(d.min) : ""}</em><i style="height:${((d.min / maior) * 100).toFixed(0)}%"></i></span><b>${["S", "T", "Q", "Q", "S", "S", "D"][i]}</b></div>`).join("")}
-                    </div>
-                </div>
-            </div>
-            <div class="est-agora">${htmlCronometro(r)}</div>
-            <div class="est-numeros">
-                <div><strong>${formatarMinutos(r.minutosHoje)}</strong><small>hoje</small></div>
-                <div><strong>${r.sequencia}</strong><small>${r.sequencia === 1 ? "dia seguido" : "dias seguidos"}</small></div>
-                <div><strong>${topicos.feitos}<i>/${topicos.total}</i></strong><small>tópicos concluídos</small></div>
-                <div><strong>${r.trabalhosAbertos.length}</strong><small>${r.trabalhosAbertos.length === 1 ? "trabalho aberto" : "trabalhos abertos"}</small></div>
-            </div>
-        </article>
+        ${htmlAgora(r)}
+        ${ultimoLote ? `<p class="pn-aviso">${esc(ultimoLote.texto)} <button type="button" data-action="est-desfazer">Desfazer</button><button type="button" data-action="est-fechar-aviso" aria-label="Fechar aviso">×</button></p>` : ""}
+        <section class="card pn-principal">
+            ${P.filtro(periodoEstudo, "est", `
+                <label class="pn-escolher">Matéria <select id="estMateria"><option value="">Todas</option>${e.materias.map(m => `<option value="${esc(m.id)}" ${m.id === materiaIsolada ? "selected" : ""}>${esc(m.nome)}</option>`).join("")}</select></label>`)}
+            ${P.numeros([
+                { nome: "Tempo de estudo", valor: formatarMinutos(total), atual: total, anterior: minutos(antes), formato: formatarMinutos },
+                { nome: "Dias estudados", valor: dias, unidade: `de ${i.dias}`, atual: dias, anterior: diasCom(antes), formato: v => String(v) },
+                { nome: "Média por dia estudado", valor: formatarMinutos(dias ? total / dias : 0), atual: Math.round(dias ? total / dias : 0), anterior: Math.round(diasCom(antes) ? minutos(antes) / diasCom(antes) : 0), formato: formatarMinutos },
+                { nome: i.tipo === "semana" ? "Meta da semana" : "Meta até aqui", valor: meta ? `${Math.round(total / meta * 100)}%` : "–", nota: meta ? `${formatarMinutos(total)} de ${formatarMinutos(meta)}` : "defina metas nas matérias" },
+                { nome: "Sequência", valor: r.sequencia, unidade: r.sequencia === 1 ? "dia" : "dias", nota: "todas as matérias" }
+            ])}
+            ${linhas.length ? P.quadro({
+                intervalo: i, selecionado: i.porDia ? diaEstudo : null, acaoColuna: "est-coluna",
+                series: linhas.map(l => ({ nome: l.nome, cor: l.cor, valores: l.valores })),
+                formatoTopo: curto, rotuloTopo: i.porDia ? "minutos por dia" : i.tipo === "tri" ? "tempo por semana" : "tempo por mês",
+                blocos: [{ linhas: linhas.map(l => ({
+                    id: l.id, nome: l.nome, cor: l.cor, valores: l.valores, formato: curto, total: formatarMinutos(l.soma),
+                    nota: l.meta ? `meta ${formatarMinutos(l.meta)}/sem.` : "", acao: l.id ? "est-celula" : null
+                })) }],
+                rodape: i.porDia ? `<p class="pn-dica">Clique em um quadradinho para registrar ou corrigir aquele dia.</p>` : `<p class="pn-dica">Clique em ${i.tipo === "tri" ? "uma semana" : "um mês"} para abrir o detalhe.</p>`
+            }) : vazio("Cadastre sua primeira matéria em “+ Matéria” para começar o quadro.")}
+        </section>
+        <div class="pn-dupla">${htmlDiaEstudo(diaEstudo, e, r)}${htmlDatasEstudo(r)}</div>
+        <section class="card pn-painel">
+            <header><div><h3>Horários fixos de estudo</h3><p>${e.plano.length ? "Seu plano da semana" : "Defina dias e horários, como no treino"}</p></div>
+                <button class="secondary-button" type="button" data-action="te-eplano-novo">+ No plano</button></header>
+            ${[...e.plano].sort((a, b) => (a.horario || "99").localeCompare(b.horario || "99")).map(p => `
+                <div class="pn-item"><i style="background:${corDaMateria(p.materiaId)}"></i>
+                    <div><strong>${esc(nomeMateria(p.materiaId) || "Matéria removida")}</strong><small>${esc(resumirDias(p.dias))}${p.horario ? ` às ${esc(p.horario)}` : ""}</small></div>
+                    <b>${formatarMinutos(p.duracao)}</b>
+                    <div class="manage-actions"><button class="edit-button" type="button" data-action="te-eplano-editar" data-id="${esc(p.id)}">Editar</button>
+                        <button class="delete-button" type="button" data-action="te-eplano-excluir" data-id="${esc(p.id)}" aria-label="Excluir">×</button></div>
+                </div>`).join("")}
+        </section>`;
+}
 
-        <div class="est-grade">
-            <article class="card te-bloco est-materias">
-                <div class="card-header"><div><span class="card-label">MATÉRIAS</span><h3>Meta e estudo da semana</h3></div>
-                    <button class="text-button" type="button" data-action="te-aba" data-id="materias">Ver todas</button></div>
-                ${materias.length ? materias.map(m => `
-                    <div class="est-materia">
-                        <div><strong>${esc(m.nome)}</strong><small>${formatarMinutos(m.minutosSemana)}${m.metaSemanalMin ? ` de ${formatarMinutos(m.metaSemanalMin)}` : ""}${m.topicos.length ? ` · ${m.topicosFeitos}/${m.topicos.length} tópicos` : ""}</small>
-                            <div class="barra"><i style="width:${Math.round((m.metaSemanalMin ? m.progresso : (m.minutosSemana ? 1 : 0)) * 100)}%"></i></div></div>
-                        <button class="edit-button" type="button" data-action="te-crono-iniciar" data-id="${esc(m.id)}" aria-label="Estudar ${esc(m.nome)} agora">▶</button>
-                    </div>`).join("") : vazio("Cadastre suas matérias com a meta de horas por semana.")}
-            </article>
+// Um registro no dia: edita. Nenhum: cria. Vários: mostra o dia embaixo.
+function abrirCelula(chave) {
+    const [materiaId, iso] = chave.split("|");
+    diaEstudo = iso;
+    const sessoes = getEstudos().sessoes.filter(s => s.materiaId === materiaId && s.data === iso);
+    if (sessoes.length === 1) registrarEstudo("", sessoes[0].id);
+    else if (!sessoes.length) registrarEstudo(materiaId, null, { data: iso });
+}
 
-            <article class="card te-bloco">
-                <div class="card-header"><div><span class="card-label">PRÓXIMAS DATAS</span><h3>Provas e trabalhos</h3></div>
-                    <button class="text-button" type="button" data-action="te-prova-nova">+ Prova</button></div>
-                ${datas.length ? datas.map(p => {
-                    const dif = diferencaDias(p.data);
-                    return `
-                    <button class="est-data ${p.atrasado || dif <= 2 ? "perto" : ""}" type="button" data-action="te-aba" data-id="${p.tipo === "Prova" ? "provas" : "trabalhos"}">
-                        <span class="est-contagem"><b>${p.atrasado ? "!" : dif}</b><small>${p.atrasado ? "atrasado" : dif === 1 ? "dia" : dif === 0 ? "hoje" : "dias"}</small></span>
-                        <span><strong>${esc(p.titulo)}</strong><small>${p.tipo}${nomeMateria(p.materiaId) ? ` · ${esc(nomeMateria(p.materiaId))}` : ""} · ${dataCurta(p.data)}</small>
-                            ${p.tipo === "Trabalho" ? `<span class="barra"><i style="width:${Math.round((p.progresso || 0) * 100)}%"></i></span>` : ""}</span>
-                    </button>`;
-                }).join("") : vazio("Nenhuma prova ou entrega marcada.")}
-            </article>
-        </div>
+/* ---------- Vários dias de uma vez (formulário e Gideon) ---------- */
 
-        <div class="est-grade inversa">
-            <article class="card te-bloco">
-                <div class="card-header"><div><span class="card-label">HOJE</span><h3>Planejado para hoje</h3></div></div>
-                <div class="compact-list">
-                    ${r.planoHoje.length ? r.planoHoje.map(p => `
-                        <div class="compact-item ${p.feito ? "is-done" : ""}">
-                            <div><strong>${esc(nomeMateria(p.materiaId) || "Matéria")}</strong>
-                                <small>${p.horario ? `${esc(p.horario)} · ` : ""}${formatarMinutos(p.duracao)}</small></div>
-                            <div class="manage-actions">
-                                ${p.feito ? `<span class="status success">Feito</span>` : `
-                                    <button class="edit-button" type="button" data-action="te-crono-iniciar" data-id="${esc(p.materiaId)}" aria-label="Começar agora">▶</button>
-                                    <button class="complete-button" type="button" data-action="te-estudo-registrar" data-id="${esc(p.materiaId)}">✓ Estudei</button>`}
-                            </div>
-                        </div>`).join("") : vazio("Nada no plano para hoje.")}
-                </div>
-            </article>
+function diasDoPeriodo(inicio, fim, dias) {
+    const filtro = Array.isArray(dias) && dias.length ? new Set(dias.map(chaveDia)) : null;
+    const saida = [];
+    for (let d = inicio; d <= fim; d = P.mais(d, 1)) {
+        if (!filtro || filtro.has(chaveDia(DIAS_SEMANA[new Date(`${d}T12:00`).getDay()]))) saida.push(d);
+    }
+    return saida;
+}
 
-            <article class="card te-bloco">
-                <div class="card-header"><div><span class="card-label">CONSTÂNCIA</span><h3>${constancia.dias} ${constancia.dias === 1 ? "dia" : "dias"} de estudo em 12 semanas</h3></div>
-                    <div class="est-escala"><small>menos</small><i class="n0"></i><i class="n1"></i><i class="n2"></i><i class="n3"></i><i class="n4"></i><small>mais</small></div></div>
-                ${constancia.html}
-            </article>
-        </div>
+function erroDoPeriodo(inicio, fim) {
+    if (!inicio || !fim) return "Informe o primeiro e o último dia.";
+    if (fim < inicio) return "O último dia precisa ser depois do primeiro.";
+    if (fim > hojeISO()) return "O período não pode passar de hoje.";
+    if (P.mais(inicio, 366) < fim) return "Registre no máximo um ano por vez.";
+    return "";
+}
 
-        <div class="te-colunas">
-            <article class="card te-bloco">
-                <div class="card-header"><div><span class="card-label">PLANO SEMANAL</span><h3>Horários de estudo</h3></div>
-                    <button class="primary-button" type="button" data-action="te-eplano-novo">+ No plano</button></div>
-                <div class="manage-list">
-                    ${e.plano.length ? [...e.plano].sort((a, b) => (a.horario || "99").localeCompare(b.horario || "99")).map(p => `
-                        <div class="manage-row">
-                            <div class="manage-main">
-                                <strong>${esc(nomeMateria(p.materiaId) || "Matéria removida")}</strong>
-                                <span>${esc(resumirDias(p.dias))}${p.horario ? ` · ${esc(p.horario)}` : ""} · ${formatarMinutos(p.duracao)}</span>
-                            </div>
-                            <div class="manage-actions">
-                                <button class="edit-button" type="button" data-action="te-eplano-editar" data-id="${esc(p.id)}">Editar</button>
-                                <button class="delete-button" type="button" data-action="te-eplano-excluir" data-id="${esc(p.id)}">Excluir</button>
-                            </div>
-                        </div>`).join("") : vazio("Defina dias e horários fixos de estudo, como no treino.")}
-                </div>
-            </article>
+// Dia que já tem a matéria não é duplicado
+function registrarEstudoPeriodo({ materiaId, duracao, inicio, fim, dias, obs }) {
+    const dados = getEstudos();
+    const materia = dados.materias.find(m => m.id === materiaId);
+    if (!materia) return { erro: "matéria não encontrada" };
+    const problema = erroDoPeriodo(inicio, fim);
+    if (problema) return { erro: problema };
+    if (!(duracao > 0 && duracao <= 1440)) return { erro: "Informe os minutos por dia, entre 1 e 1.440." };
 
-            <article class="card te-bloco">
-                <div class="card-header"><div><span class="card-label">HISTÓRICO</span><h3>Estudos recentes</h3></div></div>
-                <div class="manage-list">
-                    ${recentes.length ? recentes.map(s => `
-                        <div class="manage-row">
-                            <div class="manage-main">
-                                <strong>${esc(nomeMateria(s.materiaId) || "Sem matéria")} · ${formatarMinutos(s.duracao)}${s.origem === "cronometro" ? " ⏱" : ""}</strong>
-                                <span>${dataCurta(s.data)}${s.obs ? ` · ${esc(s.obs)}` : ""}</span>
-                            </div>
-                            <div class="manage-actions">
-                                <button class="edit-button" type="button" data-action="te-estudo-editar" data-id="${esc(s.id)}">Editar</button>
-                                <button class="delete-button" type="button" data-action="te-estudo-excluir" data-id="${esc(s.id)}" aria-label="Excluir">×</button>
-                            </div>
-                        </div>`).join("") : vazio("Quando você registrar estudos, eles aparecem aqui.")}
-                </div>
-            </article>
-        </div>`;
+    const lote = novoId("lote");
+    const ocupados = new Set(dados.sessoes.filter(s => s.materiaId === materiaId).map(s => s.data));
+    const lista = diasDoPeriodo(inicio, fim, dias);
+    const novos = lista.filter(d => !ocupados.has(d));
+    novos.forEach(d => dados.sessoes.push({ id: novoId("ess"), materiaId, data: d, duracao: Math.round(duracao), obs: obs || "", origem: "periodo", lote, em: new Date().toISOString() }));
+    if (novos.length) salvarEstudos(dados);
+    const pulados = lista.length - novos.length;
+    const texto = `${materia.nome}: ${novos.length} ${novos.length === 1 ? "dia registrado" : "dias registrados"} com ${formatarMinutos(duracao)}, de ${dataCurta(inicio)} a ${dataCurta(fim)}.${pulados ? ` ${pulados} já ${pulados === 1 ? "tinha" : "tinham"} registro e ${pulados === 1 ? "ficou" : "ficaram"} como ${pulados === 1 ? "estava" : "estavam"}.` : ""}`;
+    ultimoLote = novos.length ? { lote, texto } : null;
+    periodoEstudo.irPara(fim);
+    diaEstudo = fim;
+    return { feitos: novos.length, pulados, texto };
+}
+
+function desfazerLote() {
+    if (!ultimoLote) return;
+    const dados = getEstudos();
+    dados.sessoes = dados.sessoes.filter(s => s.lote !== ultimoLote.lote);
+    salvarEstudos(dados);
+    ultimoLote = null;
 }
 
 function htmlAbaMaterias(r) {
@@ -1546,6 +1524,9 @@ function renderizarEstudo() {
         </div>
         ${conteudo()}`;
 
+    document.getElementById("estMateria")?.addEventListener("change", ev => { materiaIsolada = ev.target.value; renderizarEstudo(); });
+    if (abaEstudo === "geral") P.rolagem(alvo, `estudo-${periodoEstudo.tipo}-${periodoEstudo.ref}`);
+
     if (foco) {
         const el = document.getElementById(foco.id);
         if (el) {
@@ -1580,7 +1561,6 @@ function renderizarCartaoPainel() {
     const contador = document.getElementById("teHojeCount");
     if (contador) contador.textContent = `${feitosHoje} / ${totalHoje}`;
 
-    const progresso = e.metaSemana ? Math.min(1, e.minutosSemana / e.metaSemana) : 0;
     const crono = e.cronometro;
 
     alvo.innerHTML = `
@@ -1618,14 +1598,14 @@ function renderizarCartaoPainel() {
                     : `<button class="mini-complete" type="button" data-action="te-crono-iniciar" data-id="${esc(p.materiaId)}" title="Começar agora">▶</button>`}
             </div>`).join("")}
 
-        ${e.metaSemana || e.minutosSemana ? `
-            <div class="compact-item">
-                <div class="te-cresce">
-                    <span class="tag tag-estudo">Estudo · semana</span>
-                    <strong>${formatarMinutos(e.minutosSemana)}${e.metaSemana ? ` de ${formatarMinutos(e.metaSemana)}` : ""}</strong>
-                    ${e.metaSemana ? `<div class="barra barra-estudo"><i style="width:${Math.round(progresso * 100)}%"></i></div>` : ""}
-                </div>
-                <button class="mini-complete" type="button" data-action="te-estudo-registrar" title="Registrar estudo">+</button>
+        ${e.porMateria.length ? `
+            <div class="pn-mini">
+                <div class="pn-mini-topo"><span class="tag tag-estudo">Estudo da semana</span><strong>${formatarMinutos(e.minutosSemana)}${e.metaSemana ? ` de ${formatarMinutos(e.metaSemana)}` : ""}</strong>
+                    <button class="mini-complete" type="button" data-action="te-estudo-registrar" title="Registrar estudo" aria-label="Registrar estudo">+</button></div>
+                ${e.porMateria.map(m => {
+                    const hojeMin = getEstudos().sessoes.filter(s => s.materiaId === m.id && s.data === hojeISO()).reduce((t, s) => t + (Number(s.duracao) || 0), 0);
+                    return `<div class="pn-mini-linha"><i style="background:${corDaMateria(m.id)}"></i><span>${esc(m.nome)}</span><small>${hojeMin ? `hoje ${formatarMinutos(hojeMin)}` : "hoje –"}</small><b>${formatarMinutos(m.minutosSemana)}</b></div>`;
+                }).join("")}
             </div>` : ""}
 
         ${datasPerto.map(p => {
@@ -1640,7 +1620,7 @@ function renderizarCartaoPainel() {
             </div>`;
         }).join("")}
 
-        ${!totalHoje && !crono && !e.metaSemana && !e.minutosSemana && !datasPerto.length
+        ${!totalHoje && !crono && !e.porMateria.length && !datasPerto.length
             ? vazio("Monte seu plano de treino e estudo para acompanhar aqui.") : ""}`;
 }
 
@@ -1661,6 +1641,13 @@ Object.assign(acoes, {
     "te-sessao-excluir": id => excluirSessaoTreino(id),
 
     "te-aba": id => { abaEstudo = id; },
+    "est-tipo": id => { periodoEstudo.irPara(diaEstudo || hojeISO()); periodoEstudo.mudarTipo(id); },
+    "est-mover": n => { periodoEstudo.mover(Number(n)); diaEstudo = null; },
+    "est-coluna": iso => { if (P.intervalo(periodoEstudo).porDia) diaEstudo = iso; else { periodoEstudo.abrir(iso); diaEstudo = null; } },
+    "est-celula": chave => abrirCelula(chave),
+    "est-registrar-dia": iso => registrarEstudo(materiaIsolada, null, { data: iso }),
+    "est-desfazer": () => desfazerLote(),
+    "est-fechar-aviso": () => { ultimoLote = null; },
     "te-materia-nova": () => novaMateria(),
     "te-materia-editar": id => editarMateria(id),
     "te-materia-excluir": id => excluirMateria(id),
@@ -1717,6 +1704,29 @@ window.treinoEstudo = {
         const dados = getTreinos();
         dados.sessoes.push({ id: novoId("trs"), data: data || hojeISO(), planoId: planoId || null, tipo, duracao: Number(duracao) || 0, obs: obs || "", em: new Date().toISOString() });
         salvarTreinos(dados);
+    },
+    registrarEstudoPeriodo,
+    mostrarPainelEstudo() { abaEstudo = "geral"; },
+    criarMateriaDireto(nome, metaMin = 0) {
+        const dados = getEstudos();
+        const igual = dados.materias.find(m => chaveTexto(m.nome) === chaveTexto(nome));
+        if (igual) return { id: igual.id, nova: false };
+        const materia = { id: novoId("mat"), nome, metaSemanalMin: metaMin, professor: "", topicos: [], criada_em: new Date().toISOString() };
+        dados.materias.push(materia);
+        salvarEstudos(dados);
+        return { id: materia.id, nova: true };
+    },
+    // Treino em vários dias: dia que já tem o mesmo tipo não é duplicado
+    registrarTreinoPeriodo({ tipo, duracao, inicio, fim, dias, obs }) {
+        const problema = erroDoPeriodo(inicio, fim);
+        if (problema) return { erro: problema };
+        const dados = getTreinos();
+        const ocupados = new Set(dados.sessoes.filter(s => chaveTexto(s.tipo) === chaveTexto(tipo)).map(s => s.data));
+        const lista = diasDoPeriodo(inicio, fim, dias);
+        const novos = lista.filter(d => !ocupados.has(d));
+        novos.forEach(d => dados.sessoes.push({ id: novoId("trs"), data: d, planoId: null, tipo, duracao, obs: obs || "", em: new Date().toISOString() }));
+        if (novos.length) salvarTreinos(dados);
+        return { feitos: novos.length, pulados: lista.length - novos.length };
     },
     registrarEstudoDireto({ materiaId, duracao, data, obs }) {
         const dados = getEstudos();
