@@ -8,8 +8,8 @@
    - Faixa dos últimos 14 dias: treinou, faltou ou extra.
 
    ESTUDO (abas)
-   - Visão geral: semana x meta, sequência de dias, cronômetro,
-     plano semanal de estudo, faixa de 14 dias e histórico.
+   - Visão geral (dashboard): meta da semana, minutos por dia, cronômetro,
+     matérias, próximas datas, constância de 12 semanas, plano e histórico.
    - Matérias: meta, horas, tópicos e próximas datas.
    - Provas: data, horário, o que cai, peso e nota.
    - Trabalhos: entrega, etapas e colunas A fazer / Em andamento / Entregue.
@@ -1123,39 +1123,6 @@ const ABAS_ESTUDO = [
     ["notas", "Anotações"]
 ];
 
-function faixaEstudo14Dias() {
-    const { plano, sessoes } = getEstudos();
-    const hoje = hojeISO();
-    let html = "";
-
-    for (let i = 13; i >= 0; i--) {
-        const dia = somarDias(new Date(), -i);
-        const iso = hojeISO(dia);
-        const planejado = plano.some(p => rodaNoDia(p, dia));
-        const minutos = sessoes.filter(s => s.data === iso).reduce((t, s) => t + (Number(s.duracao) || 0), 0);
-        let estado = "livre";
-        let dica = "Nada planejado";
-
-        if (minutos) {
-            estado = planejado ? "feito" : "extra";
-            dica = `${formatarMinutos(minutos)} de estudo${planejado ? "" : " (extra)"}`;
-        } else if (planejado && iso < hoje) {
-            estado = "faltou";
-            dica = "Planejado e não registrado";
-        } else if (planejado) {
-            estado = "pendente";
-            dica = "Planejado para hoje";
-        }
-
-        html += `
-            <div class="dia-treino ${estado}" title="${esc(`${DIAS_SEMANA[dia.getDay()]}, ${dataCurta(iso)} · ${dica}`)}">
-                <span>${pad(dia.getDate())}</span>
-                <i></i>
-            </div>`;
-    }
-    return html;
-}
-
 function htmlCronometro(r) {
     const c = r.cronometro;
     if (c) {
@@ -1178,86 +1145,129 @@ function htmlCronometro(r) {
         </div>`;
 }
 
+// Minutos de cada dia da semana atual (segunda a domingo)
+function minutosPorDia(sessoes) {
+    return Array.from({ length: 7 }, (_, i) => {
+        const iso = hojeISO(somarDias(inicioSemana(), i));
+        return { iso, min: sessoes.filter(s => s.data === iso).reduce((t, s) => t + (Number(s.duracao) || 0), 0) };
+    });
+}
+
+// Últimas 12 semanas: cada quadradinho é um dia
+function htmlConstancia(sessoes) {
+    const hoje = hojeISO();
+    const porDia = {};
+    sessoes.forEach(s => { porDia[s.data] = (porDia[s.data] || 0) + (Number(s.duracao) || 0); });
+    const inicio = somarDias(inicioSemana(), -77);
+    let dias = 0;
+    const quadros = Array.from({ length: 84 }, (_, i) => {
+        const iso = hojeISO(somarDias(inicio, i));
+        const min = porDia[iso] || 0;
+        if (min) dias++;
+        const nivel = !min ? 0 : min < 30 ? 1 : min < 60 ? 2 : min < 120 ? 3 : 4;
+        return `<i class="n${nivel} ${iso > hoje ? "futuro" : ""} ${iso === hoje ? "hoje" : ""}" title="${dataCurta(iso)}: ${min ? formatarMinutos(min) : "sem estudo"}"></i>`;
+    }).join("");
+    return { dias, html: `<div class="est-mapa" role="img" aria-label="${dias} dias com estudo nas últimas 12 semanas">${quadros}</div>` };
+}
+
 function htmlAbaGeral(r) {
     const e = getEstudos();
-    const proximaProva = r.provasAbertas[0];
-    const proximoTrabalho = r.trabalhosAbertos.find(t => t.entrega) || r.trabalhosAbertos[0];
-    const progressoTotal = r.metaSemana ? Math.min(1, r.minutosSemana / r.metaSemana) : 0;
-    const recentes = [...e.sessoes].sort((a, b) => (b.data + (b.em || "")).localeCompare(a.data + (a.em || ""))).slice(0, 8);
+    const hoje = hojeISO();
+    const fracao = r.metaSemana ? Math.min(1, r.minutosSemana / r.metaSemana) : 0;
+    const falta = Math.max(0, r.metaSemana - r.minutosSemana);
+    const semana = minutosPorDia(e.sessoes);
+    const maior = Math.max(...semana.map(d => d.min), 1);
+    const volta = 2 * Math.PI * 70;
+    const recentes = [...e.sessoes].sort((a, b) => (b.data + (b.em || "")).localeCompare(a.data + (a.em || ""))).slice(0, 6);
+    const constancia = htmlConstancia(e.sessoes);
+    const topicos = r.porMateria.reduce((t, m) => ({ feitos: t.feitos + m.topicosFeitos, total: t.total + m.topicos.length }), { feitos: 0, total: 0 });
+    const materias = [...r.porMateria].sort((a, b) => (b.metaSemanalMin ? 1 : 0) - (a.metaSemanalMin ? 1 : 0) || a.progresso - b.progresso);
+    const atrasados = r.trabalhosAbertos.filter(t => t.entrega && t.entrega < hoje);
+    const datas = [
+        ...atrasados.map(t => ({ id: t.id, titulo: t.titulo, tipo: "Trabalho", materiaId: t.materiaId, data: t.entrega, progresso: progressoTrabalho(t), atrasado: true })),
+        ...r.proximas
+    ].slice(0, 5);
 
     return `
-        <div class="te-stats te-stats-4">
-            <article class="card te-stat">
-                <span class="card-label">ESTA SEMANA</span>
-                <strong>${formatarMinutos(r.minutosSemana)}${r.metaSemana ? `<small> de ${formatarMinutos(r.metaSemana)}</small>` : ""}</strong>
-                ${r.metaSemana ? `<div class="barra"><i style="width:${Math.round(progressoTotal * 100)}%"></i></div>` : ""}
-            </article>
-            <article class="card te-stat">
-                <span class="card-label">SEQUÊNCIA</span>
-                <strong>${r.sequencia}<small> ${r.sequencia === 1 ? "dia seguido" : "dias seguidos"}</small></strong>
-            </article>
-            <article class="card te-stat">
-                <span class="card-label">PRÓXIMA PROVA</span>
-                <strong class="te-stat-texto">${proximaProva ? `${esc(proximaProva.titulo)}<small> · ${contagem(proximaProva.data).texto}</small>` : "<small>nenhuma marcada</small>"}</strong>
-            </article>
-            <article class="card te-stat">
-                <span class="card-label">PRÓXIMO TRABALHO</span>
-                <strong class="te-stat-texto">${proximoTrabalho ? `${esc(proximoTrabalho.titulo)}<small>${proximoTrabalho.entrega ? ` · ${contagem(proximoTrabalho.entrega).texto}` : ""}</small>` : "<small>nenhum em aberto</small>"}</strong>
-                ${proximoTrabalho ? `<div class="barra"><i style="width:${Math.round(progressoTrabalho(proximoTrabalho) * 100)}%"></i></div>` : ""}
-            </article>
-        </div>
-
-        <div class="te-colunas">
-            <article class="card te-bloco">
-                ${htmlCronometro(r)}
-                <div class="te-sub">
-                    <div class="te-sub-topo"><span class="card-label">PLANEJADO PARA HOJE</span></div>
-                    ${r.planoHoje.length ? r.planoHoje.map(p => `
-                        <div class="compact-item ${p.feito ? "is-done" : ""}">
-                            <div>
-                                <strong>${esc(nomeMateria(p.materiaId) || "Matéria")}</strong>
-                                <small>${p.horario ? `${esc(p.horario)} · ` : ""}${formatarMinutos(p.duracao)}</small>
-                            </div>
-                            <div class="manage-actions">
-                                ${p.feito ? `<span class="status success">Feito</span>` : `
-                                    <button class="edit-button" type="button" data-action="te-crono-iniciar" data-id="${esc(p.materiaId)}">▶</button>
-                                    <button class="complete-button" type="button" data-action="te-estudo-registrar" data-id="${esc(p.materiaId)}">✓ Estudei</button>`}
-                            </div>
-                        </div>`).join("") : `<p class="te-dica">Nada no plano para hoje. Monte seu plano semanal abaixo.</p>`}
+        <article class="card est-heroi">
+            <div class="est-semana">
+                <div class="est-anel" role="img" aria-label="${Math.round(fracao * 100)}% da meta da semana">
+                    <svg viewBox="0 0 170 170"><circle class="trilho" cx="85" cy="85" r="70"></circle>
+                        ${fracao ? `<circle class="valor" cx="85" cy="85" r="70" transform="rotate(-90 85 85)" stroke-dasharray="${(fracao * volta).toFixed(1)} ${volta.toFixed(1)}"></circle>` : ""}</svg>
+                    <div><strong>${formatarMinutos(r.minutosSemana)}</strong><small>${r.metaSemana ? `de ${formatarMinutos(r.metaSemana)}` : "na semana"}</small></div>
                 </div>
-            </article>
-
-            <article class="card te-bloco">
-                <div class="card-header">
-                    <div><span class="card-label">SEMANA POR MATÉRIA</span><h3>Meta x estudado</h3></div>
+                <div class="est-dias">
+                    <div class="est-frase"><span class="card-label">ESTA SEMANA</span>
+                        <h3>${!r.metaSemana ? "Defina metas nas matérias" : falta ? `Faltam ${formatarMinutos(falta)}` : "Meta da semana cumprida"}</h3></div>
+                    <div class="est-colunas">${semana.map((d, i) => `
+                        <div class="${d.iso === hoje ? "hoje" : ""}"><span><em>${d.min ? formatarMinutos(d.min) : ""}</em><i style="height:${((d.min / maior) * 100).toFixed(0)}%"></i></span><b>${["S", "T", "Q", "Q", "S", "S", "D"][i]}</b></div>`).join("")}
+                    </div>
                 </div>
-                <div class="barras-materias">
-                    ${r.porMateria.length ? r.porMateria.map(m => `
-                        <div class="barra-materia">
-                            <div class="meta-texto">
-                                <span>${esc(m.nome)}</span>
-                                <span>${formatarMinutos(m.minutosSemana)}${m.metaSemanalMin ? ` / ${formatarMinutos(m.metaSemanalMin)}` : ""}</span>
-                            </div>
-                            <div class="barra"><i style="width:${Math.round((m.metaSemanalMin ? m.progresso : (m.minutosSemana ? 1 : 0)) * 100)}%"></i></div>
-                        </div>`).join("") : vazio("Cadastre suas matérias com a meta de horas por semana.")}
-                </div>
-            </article>
-        </div>
-
-        <article class="card te-bloco">
-            <div class="card-header">
-                <div><span class="card-label">ÚLTIMOS 14 DIAS</span><h3>Estudou ou não</h3></div>
-                <div class="te-legenda"><span class="feito">estudou</span><span class="faltou">faltou</span><span class="extra">extra</span></div>
             </div>
-            <div class="faixa-treino">${faixaEstudo14Dias()}</div>
+            <div class="est-agora">${htmlCronometro(r)}</div>
+            <div class="est-numeros">
+                <div><strong>${formatarMinutos(r.minutosHoje)}</strong><small>hoje</small></div>
+                <div><strong>${r.sequencia}</strong><small>${r.sequencia === 1 ? "dia seguido" : "dias seguidos"}</small></div>
+                <div><strong>${topicos.feitos}<i>/${topicos.total}</i></strong><small>tópicos concluídos</small></div>
+                <div><strong>${r.trabalhosAbertos.length}</strong><small>${r.trabalhosAbertos.length === 1 ? "trabalho aberto" : "trabalhos abertos"}</small></div>
+            </div>
         </article>
 
+        <div class="est-grade">
+            <article class="card te-bloco est-materias">
+                <div class="card-header"><div><span class="card-label">MATÉRIAS</span><h3>Meta e estudo da semana</h3></div>
+                    <button class="text-button" type="button" data-action="te-aba" data-id="materias">Ver todas</button></div>
+                ${materias.length ? materias.map(m => `
+                    <div class="est-materia">
+                        <div><strong>${esc(m.nome)}</strong><small>${formatarMinutos(m.minutosSemana)}${m.metaSemanalMin ? ` de ${formatarMinutos(m.metaSemanalMin)}` : ""}${m.topicos.length ? ` · ${m.topicosFeitos}/${m.topicos.length} tópicos` : ""}</small>
+                            <div class="barra"><i style="width:${Math.round((m.metaSemanalMin ? m.progresso : (m.minutosSemana ? 1 : 0)) * 100)}%"></i></div></div>
+                        <button class="edit-button" type="button" data-action="te-crono-iniciar" data-id="${esc(m.id)}" aria-label="Estudar ${esc(m.nome)} agora">▶</button>
+                    </div>`).join("") : vazio("Cadastre suas matérias com a meta de horas por semana.")}
+            </article>
+
+            <article class="card te-bloco">
+                <div class="card-header"><div><span class="card-label">PRÓXIMAS DATAS</span><h3>Provas e trabalhos</h3></div>
+                    <button class="text-button" type="button" data-action="te-prova-nova">+ Prova</button></div>
+                ${datas.length ? datas.map(p => {
+                    const dif = diferencaDias(p.data);
+                    return `
+                    <button class="est-data ${p.atrasado || dif <= 2 ? "perto" : ""}" type="button" data-action="te-aba" data-id="${p.tipo === "Prova" ? "provas" : "trabalhos"}">
+                        <span class="est-contagem"><b>${p.atrasado ? "!" : dif}</b><small>${p.atrasado ? "atrasado" : dif === 1 ? "dia" : dif === 0 ? "hoje" : "dias"}</small></span>
+                        <span><strong>${esc(p.titulo)}</strong><small>${p.tipo}${nomeMateria(p.materiaId) ? ` · ${esc(nomeMateria(p.materiaId))}` : ""} · ${dataCurta(p.data)}</small>
+                            ${p.tipo === "Trabalho" ? `<span class="barra"><i style="width:${Math.round((p.progresso || 0) * 100)}%"></i></span>` : ""}</span>
+                    </button>`;
+                }).join("") : vazio("Nenhuma prova ou entrega marcada.")}
+            </article>
+        </div>
+
+        <div class="est-grade inversa">
+            <article class="card te-bloco">
+                <div class="card-header"><div><span class="card-label">HOJE</span><h3>Planejado para hoje</h3></div></div>
+                <div class="compact-list">
+                    ${r.planoHoje.length ? r.planoHoje.map(p => `
+                        <div class="compact-item ${p.feito ? "is-done" : ""}">
+                            <div><strong>${esc(nomeMateria(p.materiaId) || "Matéria")}</strong>
+                                <small>${p.horario ? `${esc(p.horario)} · ` : ""}${formatarMinutos(p.duracao)}</small></div>
+                            <div class="manage-actions">
+                                ${p.feito ? `<span class="status success">Feito</span>` : `
+                                    <button class="edit-button" type="button" data-action="te-crono-iniciar" data-id="${esc(p.materiaId)}" aria-label="Começar agora">▶</button>
+                                    <button class="complete-button" type="button" data-action="te-estudo-registrar" data-id="${esc(p.materiaId)}">✓ Estudei</button>`}
+                            </div>
+                        </div>`).join("") : vazio("Nada no plano para hoje.")}
+                </div>
+            </article>
+
+            <article class="card te-bloco">
+                <div class="card-header"><div><span class="card-label">CONSTÂNCIA</span><h3>${constancia.dias} ${constancia.dias === 1 ? "dia" : "dias"} de estudo em 12 semanas</h3></div>
+                    <div class="est-escala"><small>menos</small><i class="n0"></i><i class="n1"></i><i class="n2"></i><i class="n3"></i><i class="n4"></i><small>mais</small></div></div>
+                ${constancia.html}
+            </article>
+        </div>
+
         <div class="te-colunas">
             <article class="card te-bloco">
-                <div class="card-header">
-                    <div><span class="card-label">PLANO SEMANAL</span><h3>Horários de estudo</h3></div>
-                    <button class="primary-button" type="button" data-action="te-eplano-novo">+ No plano</button>
-                </div>
+                <div class="card-header"><div><span class="card-label">PLANO SEMANAL</span><h3>Horários de estudo</h3></div>
+                    <button class="primary-button" type="button" data-action="te-eplano-novo">+ No plano</button></div>
                 <div class="manage-list">
                     ${e.plano.length ? [...e.plano].sort((a, b) => (a.horario || "99").localeCompare(b.horario || "99")).map(p => `
                         <div class="manage-row">
@@ -1274,9 +1284,7 @@ function htmlAbaGeral(r) {
             </article>
 
             <article class="card te-bloco">
-                <div class="card-header">
-                    <div><span class="card-label">HISTÓRICO</span><h3>Estudos recentes</h3></div>
-                </div>
+                <div class="card-header"><div><span class="card-label">HISTÓRICO</span><h3>Estudos recentes</h3></div></div>
                 <div class="manage-list">
                     ${recentes.length ? recentes.map(s => `
                         <div class="manage-row">
@@ -1286,7 +1294,7 @@ function htmlAbaGeral(r) {
                             </div>
                             <div class="manage-actions">
                                 <button class="edit-button" type="button" data-action="te-estudo-editar" data-id="${esc(s.id)}">Editar</button>
-                                <button class="delete-button" type="button" data-action="te-estudo-excluir" data-id="${esc(s.id)}">×</button>
+                                <button class="delete-button" type="button" data-action="te-estudo-excluir" data-id="${esc(s.id)}" aria-label="Excluir">×</button>
                             </div>
                         </div>`).join("") : vazio("Quando você registrar estudos, eles aparecem aqui.")}
                 </div>

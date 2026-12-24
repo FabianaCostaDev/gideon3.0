@@ -131,6 +131,7 @@ const infoTipo = a => TIPOS_GPS[a.tipo] || EQUIPAMENTOS.find(e => e.valor === a.
 function caloriasEstimadas(a, peso) {
     if (!peso) return null;
     const t = infoTipo(a);
+    if (a.modo === "caminhada" && a.distancia_m) return Math.round(TIPOS_GPS.caminhada.kcalKgKm * peso * (a.distancia_m / 1000));
     if (t.kcalKgKm && a.distancia_m) return Math.round(t.kcalKgKm * peso * (a.distancia_m / 1000));
     return Math.round((t.met || 5) * peso * ((a.duracao_s || 0) / 3600));
 }
@@ -1495,6 +1496,7 @@ function registrarManual() {
         botao: "Salvar atividade",
         campos: [
             { nome: "equipamento", rotulo: "Aparelho", tipo: "select", obrigatorio: true, opcoes: EQUIPAMENTOS.map(e => ({ valor: e.valor, texto: e.texto })), valor: "esteira" },
+            { nome: "modo", rotulo: "Na esteira, você", tipo: "select", obrigatorio: true, opcoes: [{ valor: "corrida", texto: "Correu" }, { valor: "caminhada", texto: "Caminhou" }], valor: "corrida" },
             { nome: "data", rotulo: "Data", tipo: "date", obrigatorio: true, valor: hojeISO() },
             { nome: "duracao", rotulo: "Tempo (min)", tipo: "number", min: 1, passo: 1, obrigatorio: true, valor: 30 },
             { nome: "distancia", rotulo: "Distância (km)", tipo: "number", min: 0, passo: 0.01, valor: "" },
@@ -1504,8 +1506,10 @@ function registrarManual() {
             const eq = EQUIPAMENTOS.find(e => e.valor === v.equipamento) || EQUIPAMENTOS[0];
             const duracaoS = Math.round((v.duracao || 0) * 60);
             const km = Number(v.distancia) || 0;
+            if (km < 0 || km > 500) return "Confira a distância em km.";
             const resumo = {
                 id: gerarId("atv"), tipo: "aparelho", equipamento: eq.valor, nome: eq.texto, origem: "manual",
+                ...(eq.valor === "esteira" ? { modo: v.modo } : {}),
                 inicio: new Date(v.data + "T12:00").toISOString(), data: v.data,
                 duracao_s: duracaoS, tempo_total_s: duracaoS, distancia_m: Math.round(km * 1000), estimado_m: 0,
                 ritmo_s_km: km > 0 ? Math.round(duracaoS / km) : null,
@@ -1514,9 +1518,63 @@ function registrarManual() {
             };
             salvarAtividades([resumo, ...getAtividades()]);
             registrarComoTreino(resumo);
-            abaTreino = "gps";
         }
     });
+}
+
+// Usado pelo Gideon (voz), sem abrir janela
+function registrarEsteira({ modo, km, duracao, data }) {
+    const duracaoS = Math.round(duracao * 60);
+    const resumo = {
+        id: gerarId("atv"), tipo: "aparelho", equipamento: "esteira", modo: modo === "caminhada" ? "caminhada" : "corrida",
+        nome: "Esteira", origem: "manual", inicio: new Date(data + "T12:00").toISOString(), data,
+        duracao_s: duracaoS, tempo_total_s: duracaoS, distancia_m: Math.round(km * 1000), estimado_m: 0,
+        ritmo_s_km: Math.round(duracaoS / km), vel_media_kmh: Number((km / (duracaoS / 3600)).toFixed(1)),
+        vel_max_kmh: null, ganho_m: 0, parciais: [], obs: "", criada_em: new Date().toISOString()
+    };
+    salvarAtividades([resumo, ...getAtividades()]);
+    registrarComoTreino(resumo);
+}
+
+
+/* =========================================================
+   KM POR GRUPO (corrida, caminhada, bike, outros)
+   Cada grupo separa rua (GPS) de esteira ou aparelho.
+   ========================================================= */
+
+function grupoDaAtividade(a) {
+    if (a.tipo === "corrida" || a.tipo === "caminhada") return a.tipo;
+    if (a.tipo === "bike" || a.tipo === "bike_eletr" || a.equipamento === "ergometrica") return "bike";
+    if (a.equipamento === "esteira") {
+        // Registros antigos não dizem se foi corrida: decide pela velocidade
+        return a.modo || (Number(a.vel_media_kmh) >= 7 ? "corrida" : "caminhada");
+    }
+    return "outros";
+}
+
+function kmPorGrupo(inicio, fim) {
+    const grupos = Object.fromEntries(["corrida", "caminhada", "bike", "outros"]
+        .map(g => [g, { rua_m: 0, aparelho_m: 0, total_m: 0, treinos: 0 }]));
+    let total = 0;
+    getAtividades().forEach(a => {
+        const metros = Number(a.distancia_m) || 0;
+        if (!metros || a.data < inicio || a.data > fim) return;
+        const g = grupos[grupoDaAtividade(a)];
+        g[a.origem === "gps" ? "rua_m" : "aparelho_m"] += metros;
+        g.total_m += metros;
+        g.treinos++;
+        total += metros;
+    });
+    return { grupos, total_m: total };
+}
+
+function primeiraData(grupo) {
+    return getAtividades().filter(a => a.distancia_m && grupoDaAtividade(a) === grupo).map(a => a.data).sort()[0] || null;
+}
+
+function kcalDoDia(iso) {
+    const { peso } = getConfig();
+    return getAtividades().filter(a => a.data === iso).reduce((t, a) => t + (caloriasEstimadas(a, peso) || 0), 0);
 }
 
 
@@ -1525,7 +1583,7 @@ function registrarManual() {
    ========================================================= */
 
 let tipoEscolhido = "corrida";
-let abaTreino = "geral";
+let abaTreino = "dash";   // dash | geral | gps
 
 function recordes(lista) {
     const gps = lista.filter(a => a.origem === "gps");
@@ -1546,6 +1604,8 @@ function recordes(lista) {
 function aplicarAbaTreino() {
     const geral = $a("treinoConteudo");
     const gps = $a("atividadesConteudo");
+    const dash = $a("dashConteudo");
+    if (dash) dash.hidden = abaTreino !== "dash";
     if (geral) geral.hidden = abaTreino !== "geral";
     if (gps) gps.hidden = abaTreino !== "gps";
     document.querySelectorAll('[data-action="treino-aba"]').forEach(b => {
@@ -1652,7 +1712,8 @@ function renderizarAtividades() {
    ========================================================= */
 
 Object.assign(acoes, {
-    "treino-aba": id => { abaTreino = id === "gps" ? "gps" : "geral"; },
+    "treino-aba": id => { if (["dash", "geral", "gps"].includes(id)) abaTreino = id; },
+    "atv-esteira": () => registrarManual(),
     "atv-tipo": id => { if (TIPOS_GPS[id]) tipoEscolhido = id; },
     "atv-iniciar": () => abrirModoTreino(tipoEscolhido),
     "atv-manual": () => registrarManual(),
@@ -1664,6 +1725,13 @@ window.renderizadoresExtras.push(renderizarAtividades);
 
 window.atividades = {
     lista: getAtividades,
+    kmPorGrupo,
+    primeiraData,
+    kcalDoDia,
+    registrarEsteira,
+    peso: () => getConfig().peso,
+    salvarPeso: peso => { if (peso > 20 && peso < 300) salvarConfig({ peso }); },
+    abrirAba: id => { abaTreino = id; },
     gravando: () => !!gravacao,
     iniciar: tipo => TIPOS_GPS[tipo] ? abrirModoTreino(tipo) : false
 };

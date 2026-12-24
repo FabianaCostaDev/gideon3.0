@@ -167,6 +167,7 @@ function montarContexto() {
             )
         })),
         ...contextoTreinoEstudo(),
+        ...contextoExtras(),
         ...contextoPlanejamento()
     };
 }
@@ -203,6 +204,11 @@ function contextoPlanejamento() {
     };
 }
  
+// Módulos que ensinam coisas novas ao Gideon (ex.: nutricao.js)
+function contextoExtras() {
+    try { return window.gideonExtras?.contexto?.() || {}; } catch (e) { console.warn("Contexto extra:", e); return {}; }
+}
+
 function contextoTreinoEstudo() {
     if (!window.resumoTreino || !window.resumoEstudo) return {};
  
@@ -263,7 +269,7 @@ function montarSistema() {
 Personalidade: inspirado em assistentes como o Jarvis do Homem de Ferro. Educado, calmo, eficiente e com um toque leve de humor seco. ${tratamento}
  
 Regras:
-- Você só trata do que existe no sistema: rotina do dia, tarefas recorrentes, compromissos com data, pendências sem data, ${pedidos}, processos mapeados, treino (plano semanal e treinos feitos) e estudo (matérias, metas semanais, plano de estudo, cronômetro, tópicos, caderno de anotações, provas e trabalhos). Se a pessoa pedir algo fora disso, diga com elegância que seu escopo é o sistema dela e sugira algo que você pode fazer.
+- Você só trata do que existe no sistema: rotina do dia, tarefas recorrentes, compromissos com data, pendências sem data, ${pedidos}, processos mapeados, treino (plano semanal e treinos feitos) e estudo (matérias, metas semanais, plano de estudo, cronômetro, tópicos, caderno de anotações, provas e trabalhos)${window.gideonExtras ? ", além de alimentação e km percorridos" : ""}. Se a pessoa pedir algo fora disso, diga com elegância que seu escopo é o sistema dela e sugira algo que você pode fazer.
 - Use apenas os DADOS ATUAIS abaixo. Nunca invente tarefa, horário, data, empresa ou etapa.
 - Para mudar qualquer coisa, chame uma ferramenta. Só diga que fez algo depois de a ferramenta responder com "ok". Se ela responder com "erro", explique o problema.
 - Se o pedido for ambíguo (por exemplo, existem várias tarefas com o mesmo nome), escolha a mais próxima do horário atual quando for óbvio; se não for, pergunte qual.
@@ -275,6 +281,7 @@ Regras:
 - Pergunta simples sobre amanhã ("como fica meu dia amanhã?"): responda com o bloco "amanha" (o que ficou de hoje, rotina, compromissos, treino, estudo que falta, provas). Se já existir plano_gerado, siga ele.
 - Pedido para PLANEJAR ("planeja meu dia de amanhã", "monta um plano só de treino", "não vou terminar X hoje, encaixa amanhã às 15h"): chame gerar_planejamento. Escolha as áreas pelo que a pessoa disse (geral/tudo = as três) e coloque em "pedido" TODOS os pedidos especiais com as palavras dela. Depois responda em uma ou duas frases com o principal do plano e diga que ele está na aba Planejamento. Se ela quiser ver, use abrir_tela com "planejamento".
 - No resumo do dia, diga: a próxima tarefa, quantas estão atrasadas, compromissos de hoje e dos próximos dias, pendências e ${pedidos} em aberto.
+${window.gideonExtras?.regras || ""}
  
 DADOS ATUAIS:
 ${JSON.stringify(montarContexto())}`;
@@ -714,6 +721,10 @@ const executores = {
     }
 };
  
+// Ações que vêm de outros módulos
+FERRAMENTAS.push(...(window.gideonExtras?.ferramentas || []));
+Object.assign(executores, window.gideonExtras?.executores || {});
+
 async function executarFerramenta(nome, argumentos) {
     const fn = executores[nome];
     if (!fn) return erro("ação não permitida");
