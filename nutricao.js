@@ -837,6 +837,35 @@ function htmlBarraDia(iso) {
         </div>`;
 }
 
+// Resumo direto: quanto comeu, a meta e quanto resta, com o progresso no anel
+function htmlControle() {
+    const iso = diaSel;
+    const meta = metaDaSemana(segundaDe(iso));
+    const comeu = totais(iso).kcal;
+    const previa = rascunho && rascunho.data === iso ? totalRascunho().kcal : 0;
+    const depois = comeu + previa;
+    const resta = meta ? meta - depois : 0;
+    const volta = 2 * Math.PI * 62;
+    const parte = v => (meta ? Math.min(1, Math.max(0, v) / meta) : 0) * volta;
+    const arco = (v, classe) => parte(v) > .5 ? `<circle class="${classe}" cx="75" cy="75" r="62" stroke-dasharray="${parte(v).toFixed(1)} ${volta.toFixed(1)}"></circle>` : "";
+    const pct = meta ? Math.round(depois / meta * 100) : 0;
+    const dia = [hojeISO(), mais(hojeISO(), -1)].includes(iso) ? `${nomeDoDia(iso)}, ${curta(iso)}` : nomeDoDia(iso);
+    return `
+        <div class="df-anel ${meta && resta < 0 ? "acima" : ""}" role="img" aria-label="${meta ? `${pct}% da meta` : "sem meta definida"}">
+            <svg viewBox="0 0 150 150"><circle class="trilho" cx="75" cy="75" r="62"></circle><g transform="rotate(-90 75 75)">${arco(depois, previa ? "previa" : "valor")}${previa ? arco(comeu, "valor") : ""}</g></svg>
+            <div><strong>${meta ? `${pct}%` : "–"}</strong><small>da meta</small></div>
+        </div>
+        <div class="df-controle-texto">
+            <h3>Controle de déficit calórico</h3>
+            <p>${esc(dia)}${previa ? ", se registrar esta refeição" : ""}</p>
+            <strong class="${meta && resta < 0 ? "acima" : ""}">${numero(depois)} kcal</strong>
+        </div>
+        <dl>
+            <div><dt>Meta de referência</dt><dd>${meta ? `${numero(meta)} kcal` : `<button class="text-button nut-inline" type="button" data-action="nut-meta">Definir meta</button>`}</dd></div>
+            <div><dt>${resta < 0 ? "Acima da meta" : "Restante"}</dt><dd>${meta ? `${numero(Math.abs(resta))} kcal` : "–"}</dd></div>
+        </dl>`;
+}
+
 function htmlHeroi() {
     const iso = diaSel;
     const { meta, comeu, cardio, base, gasto, saldo } = contasDoDia(iso);
@@ -890,6 +919,8 @@ function htmlHeroi() {
 function atualizarHeroi() {
     const alvo = $u("nutHeroi");
     if (alvo) alvo.innerHTML = htmlHeroi();
+    const controle = $u("nutControle");
+    if (controle) controle.innerHTML = htmlControle();
 }
 
 
@@ -987,7 +1018,7 @@ function htmlCurva(lista, i) {
 
 const P = window.paineis;
 const periodo = P.criar("semana");
-let indicador = "km";              // km | tempo (painel de treino)
+let indicador = "tempo";           // tempo | km (painel de treino)
 const GRUPOS = {
     corrida: { nome: "Corrida", cor: P.cor(1), aparelho: "esteira" },
     caminhada: { nome: "Caminhada", cor: P.cor(3), aparelho: "esteira" },
@@ -1096,14 +1127,14 @@ function htmlRefeicoes(iso) {
 // Polichinelo, corda, prancha... Só tempo, sem km. Entra nas horas treinadas.
 const TREINO_CASA = "Treino em casa";
 
-function registrarTreinoCasa() {
+function registrarTreinoCasa(data) {
     window.abrirFormularioTE({
         titulo: TREINO_CASA,
         texto: "Polichinelo, corda, prancha, agachamento… Conta só o tempo e entra nas suas horas treinadas.",
         botao: "Treinei ✓",
         campos: [
             { nome: "obs", rotulo: "O que você fez", valor: "", placeholder: "Ex.: polichinelo, corda e prancha" },
-            { nome: "data", rotulo: "Data (ou primeiro dia)", tipo: "date", obrigatorio: true, valor: diaSel || hojeISO() },
+            { nome: "data", rotulo: "Data (ou primeiro dia)", tipo: "date", obrigatorio: true, valor: data || hojeISO() },
             { nome: "ate", rotulo: "Repetir todos os dias até", tipo: "date", valor: "" },
             { nome: "duracao", rotulo: "Tempo por dia (min)", tipo: "number", min: 1, passo: 1, obrigatorio: true, valor: 20 }
         ],
@@ -1120,6 +1151,57 @@ function registrarTreinoCasa() {
             irPara(v.data);
         }
     });
+}
+
+// A cor acompanha o tipo de treino, no gráfico e na linha
+const COR_TREINO = { corrida: 1, bike: 2, caminhada: 3, musculacao: 4, "treino em casa": 5, esteira: 6 };
+function corDoTreino(tipo) {
+    const chave = chaveTexto(tipo);
+    if (COR_TREINO[chave]) return P.cor(COR_TREINO[chave]);
+    const outros = [...new Set(window.getTreinos().sessoes.map(s => chaveTexto(s.tipo)))].filter(t => !COR_TREINO[t]);
+    const n = outros.indexOf(chave);
+    return n >= 0 && n < 2 ? P.cor(7 + n) : "var(--serie-0)";
+}
+
+// Abertura do painel: como está a semana, o que falta hoje e onde registrar
+function htmlAberturaTreino() {
+    const hoje = hojeISO();
+    const ini = segundaDe(hoje);
+    const { plano, sessoes } = window.getTreinos();
+    const r = window.resumoTreino();
+    const semana = sessoes.filter(s => s.data >= ini && s.data <= mais(ini, 6));
+    const minutos = lista => lista.reduce((t, s) => t + (Number(s.duracao) || 0), 0);
+    const diasTreinados = new Set(semana.map(s => s.data)).size;
+    const kmSemana = window.atividades.kmPorGrupo(ini, mais(ini, 6)).grupos;
+    const partesKm = [["corrida", "correndo"], ["caminhada", "caminhando"], ["bike", "de bike"]].filter(([id]) => kmSemana[id].total_m).map(([id, nome]) => `<b>${kmTxt(kmSemana[id].total_m)} km</b> ${nome}`);
+    const kmFrase = partesKm.length > 1 ? `${partesKm.slice(0, -1).join(", ")} e ${partesKm.at(-1)}` : partesKm[0] || "";
+    const total = minutos(semana);
+    const pendentes = r.planoHoje.filter(p => !p.feito);
+
+    return `
+        <section class="df-heroi tr-abertura">
+            <div class="tr-topo">
+                <div class="df-numero">
+                    <p class="df-legenda">Seu treino nesta semana</p>
+                    <strong>${total ? horas(total).replace(" min", "") : "0"}</strong><em>${total && total >= 60 ? "treinadas" : "min treinados"}</em>
+                    <p>${semana.length ? `${semana.length} ${semana.length === 1 ? "treino" : "treinos"} em ${diasTreinados} ${diasTreinados === 1 ? "dia" : "dias"}.` : "Nenhum treino registrado ainda."}${kmFrase ? ` ${kmFrase}.` : ""}</p>
+                </div>
+                <div class="tr-semana">${diasDaSemana(ini).map((iso, n) => {
+                    const min = minutos(sessoes.filter(s => s.data === iso));
+                    const planejado = plano.some(p => (p.dias || []).some(d => chaveDia(d) === chaveDia(DIAS_SEMANA[dataDe(iso).getDay()])));
+                    const estado = min ? "feito" : planejado && iso >= hoje ? "plano" : "";
+                    return `<button class="${estado} ${iso === hoje ? "hoje" : ""}" type="button" data-action="trn-dia" data-id="${iso}" ${iso > hoje ? "disabled" : ""}
+                        aria-label="${esc(`${nomeDoDia(iso)}: ${min ? horas(min) : planejado ? "treino no plano" : "sem treino"}`)}"><small>${iso === hoje ? "Hoje" : DIAS_CURTOS[n]}</small><span>${min ? horas(min) : estado === "plano" ? "plano" : "–"}</span></button>`;
+                }).join("")}</div>
+            </div>
+            ${pendentes.length ? `<div class="tr-hoje">${pendentes.map(p => `<p>No plano de hoje: <b>${esc(p.tipo)}</b>${p.horario ? ` às ${esc(p.horario)}` : ""}, ${horas(Number(p.duracao) || 0)}</p><button class="df-botao" type="button" data-action="te-treino-feito" data-id="${esc(p.id)}">✓ Treinei</button>`).join("")}</div>` : ""}
+            <div class="tr-registrar">
+                <button type="button" data-action="treino-aba" data-id="gps"><b>Gravar com GPS</b><small>corrida, caminhada ou bike na rua</small></button>
+                <button type="button" data-action="atv-esteira"><b>Esteira ou aparelho</b><small>você informa os km</small></button>
+                <button type="button" data-action="trn-casa" data-id="hoje"><b>Treino em casa</b><small>polichinelo, corda, prancha</small></button>
+                <button type="button" data-action="te-treino-avulso"><b>Outro treino</b><small>musculação, funcional, dança</small></button>
+            </div>
+        </section>`;
 }
 
 function htmlQuadroTreino() {
@@ -1150,22 +1232,22 @@ function htmlQuadroTreino() {
     const minTxt = v => i.porDia ? String(Math.round(v)) : horas(v);
     const topo = indicador === "km"
         ? { series: grupos, formatoTopo: kmTxt, rotuloTopo: i.porDia ? "km por dia" : i.tipo === "tri" ? "km por semana" : "km por mês" }
-        : { series: [{ nome: "Tempo de treino", cor: "var(--serie-tempo)", valores: i.colunas.map((_, c) => linhas.reduce((t, l) => t + l.valores[c], 0)) }], formatoTopo: minTxt, rotuloTopo: i.porDia ? "minutos por dia" : "tempo de treino" };
+        : { series: linhas.map(l => ({ nome: l.nome, cor: corDoTreino(l.nome), valores: l.valores })), formatoTopo: minTxt, rotuloTopo: i.porDia ? "minutos por dia" : "tempo de treino" };
 
     return `
         <section class="card pn-principal">
             ${P.filtro(periodo, "trn", `
                 <div class="pn-segmento" role="group" aria-label="Indicador do gráfico">
-                    ${[["km", "Km"], ["tempo", "Tempo"]].map(([id, nome]) => `<button type="button" data-action="trn-indicador" data-id="${id}" aria-pressed="${indicador === id}">${nome}</button>`).join("")}
+                    ${[["tempo", "Tempo"], ["km", "Km"]].map(([id, nome]) => `<button type="button" data-action="trn-indicador" data-id="${id}" aria-pressed="${indicador === id}">${nome}</button>`).join("")}
                 </div>`)}
             ${P.numeros([
-                ...["corrida", "caminhada", "bike"].map(id => ({ nome: GRUPOS[id].nome, cor: GRUPOS[id].cor, valor: kmTxt(kmAgora[id].total_m), unidade: "km", atual: kmAgora[id].total_m, anterior: kmAntes[id].total_m, formato: metros })),
+                { nome: "Tempo de treino", valor: horas(minutos(treinos)), atual: minutos(treinos), anterior: minutos(antes), formato: horas },
                 { nome: "Treinos", valor: treinos.length, atual: treinos.length, anterior: antes.length, formato: v => String(v) },
-                { nome: "Tempo de treino", valor: horas(minutos(treinos)), atual: minutos(treinos), anterior: minutos(antes), formato: horas }
+                ...["corrida", "caminhada", "bike"].map(id => ({ nome: GRUPOS[id].nome, cor: GRUPOS[id].cor, valor: kmTxt(kmAgora[id].total_m), unidade: "km", atual: kmAgora[id].total_m, anterior: kmAntes[id].total_m, formato: metros }))
             ])}
             ${P.quadro({ intervalo: i, selecionado: i.porDia ? diaSel : null, acaoColuna: "trn-coluna", ...topo, blocos: [
-                { titulo: "Distância (km)", linhas: grupos },
-                ...(linhas.length ? [{ titulo: `Treinos (${i.porDia ? "minutos" : "tempo"})`, linhas: linhas.map(l => ({ id: l.nome, nome: l.nome, cor: "var(--serie-tempo)", valores: l.valores, formato: minTxt, total: horas(l.soma) })) }] : [])
+                { titulo: i.porDia ? "Tempo (minutos)" : "Tempo", linhas: linhas.map(l => ({ id: l.nome, nome: l.nome, cor: corDoTreino(l.nome), valores: l.valores, formato: minTxt, total: horas(l.soma) })) },
+                { titulo: "Distância (km)", linhas: grupos }
             ] })}
             <p class="pn-dica">${i.porDia ? "Clique em um dia para ver e registrar o que aconteceu nele." : `Clique em ${i.tipo === "tri" ? "uma semana" : "um mês"} para abrir o detalhe.`}</p>
         </section>`;
@@ -1180,18 +1262,18 @@ function htmlDia(iso) {
     const treinos = window.getTreinos().sessoes.filter(s => s.data === iso);
     const planejados = iso === hojeISO() ? window.resumoTreino().planoHoje.filter(p => !p.feito) : [];
     return `
-        <section class="card pn-painel">
+        <section class="card pn-painel" id="treinoDia">
             <header><div><h3>${esc(nomeDoDia(iso))}</h3><p>${treinos.length ? `${treinos.length} ${treinos.length === 1 ? "treino" : "treinos"}, ${horas(treinos.reduce((t, s) => t + (Number(s.duracao) || 0), 0))}` : "Nenhum treino registrado"}</p></div>
-                <div class="manage-actions"><button class="secondary-button" type="button" data-action="trn-novo" data-id="atv-esteira">+ Esteira</button><button class="secondary-button" type="button" data-action="trn-novo" data-id="te-treino-avulso">+ Treino</button><button class="secondary-button" type="button" data-action="trn-casa">+ Treino em casa</button></div></header>
+                ${iso === hojeISO() ? "" : `<div class="manage-actions"><button class="secondary-button" type="button" data-action="trn-novo" data-id="atv-esteira">+ Esteira</button><button class="secondary-button" type="button" data-action="trn-novo" data-id="te-treino-avulso">+ Treino</button><button class="secondary-button" type="button" data-action="trn-casa">+ Treino em casa</button></div>`}</header>
             ${treinos.map(s => `
-                <div class="pn-item"><i style="background:var(--serie-tempo)"></i>
+                <div class="pn-item"><i style="background:${corDoTreino(s.tipo)}"></i>
                     <div><strong>${esc(s.tipo)}</strong><small>treino${s.obs ? ` · ${esc(s.obs)}` : ""}</small></div>
                     <b>${horas(Number(s.duracao) || 0)}</b>
                     <div class="manage-actions"><button class="edit-button" type="button" data-action="te-sessao-editar" data-id="${esc(s.id)}">Editar</button>
                         <button class="delete-button" type="button" data-action="te-sessao-excluir" data-id="${esc(s.id)}" aria-label="Excluir">×</button></div>
                 </div>`).join("")}
             ${planejados.map(p => `
-                <div class="pn-item planejado"><i style="border-color:var(--serie-tempo)"></i>
+                <div class="pn-item planejado"><i style="border-color:${corDoTreino(p.tipo)}"></i>
                     <div><strong>${esc(p.tipo)}</strong><small>planejado${p.horario ? ` para ${esc(p.horario)}` : ""}</small></div>
                     <b>${horas(Number(p.duracao) || 0)}</b>
                     <button class="complete-button" type="button" data-action="te-treino-feito" data-id="${esc(p.id)}">✓ Treinei</button>
@@ -1254,7 +1336,7 @@ function renderizarDashboard() {
 function renderizarTreinos() {
     const alvo = $u("dashConteudo");
     if (!alvo || alvo.hidden) return;
-    alvo.innerHTML = `${htmlQuadroTreino()}<div class="pn-dupla">${htmlDia(diaSel)}${htmlMedias()}</div>`;
+    alvo.innerHTML = `${htmlAberturaTreino()}${htmlQuadroTreino()}<div class="pn-dupla">${htmlDia(diaSel)}${htmlMedias()}</div>`;
     P.rolagem(alvo, `treino-${periodo.tipo}-${periodo.ref}`);
 }
 
@@ -1275,6 +1357,7 @@ function renderizarDeficit() {
 
     alvo.innerHTML = `
         ${dados.situacao === "offline" ? `<p class="pn-aviso">Sem conexão com a nuvem. Mostrando a última cópia deste aparelho. <button type="button" data-action="nut-recarregar">Tentar de novo</button></p>` : ""}
+        <section class="card df-controle" id="nutControle">${htmlControle()}</section>
         <section class="df-heroi">
             <div id="nutHeroi">${htmlHeroi()}</div>
             ${rascunho ? htmlRevisar() : htmlContar()}
@@ -1390,7 +1473,9 @@ Object.assign(acoes, {
     "nut-meta": () => abrirMeta(),
     "trn-tipo": id => { const dia = diaSel; periodo.irPara(dia || hojeISO()); periodo.mudarTipo(id); carregarPeriodo(); if (dia) diaSel = dia; if (rascunho && dia) rascunho.data = dia; },
     "trn-mover": n => { periodo.mover(Number(n)); carregarPeriodo(); },
-    "trn-casa": () => registrarTreinoCasa(),
+    "trn-casa": quando => registrarTreinoCasa(quando === "hoje" ? hojeISO() : diaSel),
+    // Dia da semana na abertura: mostra o detalhe dele
+    "trn-dia": iso => { periodo.mudarTipo("semana"); irPara(iso); setTimeout(() => $u("treinoDia")?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 0); },
     // Abre o formulário já na data do dia escolhido
     "trn-novo": qual => {
         acoes[qual]();
