@@ -382,8 +382,10 @@ const fonteGPS = {
 const telaAcesa = {
     trava: null,
     async ligar() {
-        if (noAppAndroid() || !("wakeLock" in navigator)) return;
-        try { this.trava = await navigator.wakeLock.request("screen"); } catch (e) { /* sem suporte */ }
+        if (noAppAndroid()) return true;
+        if (this.trava && !this.trava.released) return true;
+        if (!("wakeLock" in navigator)) return false;
+        try { this.trava = await navigator.wakeLock.request("screen"); return true; } catch (e) { return false; }
     },
     async desligar() {
         try { await this.trava?.release(); } catch (e) { /* ignora */ }
@@ -438,6 +440,12 @@ function novaGravacao(tipo) {
     };
 }
 
+const FORA_MS = 4000;                 // sem relógio por mais que isso: a pessoa saiu do Gideon
+const SEM_GPS_MS = 45000;             // tela aberta e nenhum sinal: religa o GPS
+const VOLTA_DIRETA_MIN = 30;          // recarregou dentro desse prazo: continua sem perguntar
+let ultimoSinal = 0;
+let religando = false;
+
 const emMovimento = () => gravacao && gravacao.estado === "gravando";
 
 function salvarGravacaoLocal() {
@@ -467,6 +475,8 @@ function ritmoAtual() {
 
 function receberPonto(p) {
     if (!gravacao) return;
+    ultimoSinal = Date.now();
+    notarVolta();
     gravacao.ultimaPrecisao = Math.round(p.precisao || 0);
     ultimoFix = p;
 
@@ -557,6 +567,51 @@ function receberPonto(p) {
     atualizarPainel();
 }
 
+// Voltou de outro aplicativo (Spotify, WhatsApp): o tempo fora conta, e o GPS
+// recomeça. A distância desse trecho entra como estimada no próximo ponto.
+function notarVolta() {
+    if (!gravacao || gravacao.estado === "preparando" || Date.now() - gravacao.ultimoTick < FORA_MS) return;
+    gravacao.ultimoMovimento = Date.now();      // não confunde a ausência com "parado"
+    if (noAppAndroid()) return;
+    if (gravacao.estado === "gravando") mostrarVolta("De volta. O treino continuou contando.");
+    religarGPS();
+}
+
+async function religarGPS() {
+    if (religando || noAppAndroid() || !gravacao) return;
+    religando = true;
+    ultimoSinal = Date.now();
+    try {
+        await fonteGPS.parar();
+        if (gravacao) await fonteGPS.iniciar(receberPonto, mensagem => mostrarAvisoGPS(mensagem));
+    } finally { religando = false; }
+}
+
+function mostrarVolta(texto) {
+    const faixa = $a("atvVolta");
+    if (!faixa) return;
+    faixa.textContent = texto;
+    faixa.hidden = false;
+    clearTimeout(mostrarVolta.tempo);
+    mostrarVolta.tempo = setTimeout(() => { faixa.hidden = true; }, 6000);
+}
+
+function aoVoltar() {
+    if (!gravacao || document.hidden) return;
+    telaAcesa.ligar();
+    notarVolta();
+    atualizarTempo();
+    atualizarPainel();
+    desenharAoVivo();
+}
+
+function aoSair() {
+    if (!gravacao) return;
+    notarVolta();
+    atualizarTempo();
+    salvarGravacaoLocal();
+}
+
 async function abrirModoTreino(tipo, continuar = null) {
     if (gravacao) return;
     gravacao = continuar || novaGravacao(tipo);
@@ -566,13 +621,22 @@ async function abrirModoTreino(tipo, continuar = null) {
 
     const fonte = await fonteGPS.iniciar(receberPonto, mensagem => mostrarAvisoGPS(mensagem));
     if (!fonte) { await encerrarSemSalvar(); return; }
+    if (!gravacao) return;
     gravacao.fonte = fonte;
-    await telaAcesa.ligar();
+    ultimoSinal = Date.now();
+    if (!(await telaAcesa.ligar()) && gravacao?.estado === "preparando") {
+        const aviso = $a("atvAviso");
+        if (aviso) aviso.textContent = "Este celular não deixou manter a tela acesa. Antes de treinar, coloque o bloqueio automático em “Nunca” nos ajustes de tela.";
+    }
 
     clearInterval(relogio);
     relogio = setInterval(() => {
         if (!gravacao) return;
+        notarVolta();
         atualizarTempo();
+        gravacao.ticks = (gravacao.ticks || 0) + 1;
+        if (gravacao.ticks % 10 === 0) salvarGravacaoLocal();
+        if (!document.hidden && Date.now() - ultimoSinal > SEM_GPS_MS) religarGPS();
         // Pausa automática: parado por alguns segundos
         if (getConfig().autoPausa && gravacao.estado === "gravando" && Date.now() - gravacao.ultimoMovimento > AUTOPAUSA_S * 1000) {
             gravacao.estado = "auto";
@@ -732,7 +796,17 @@ function registrarComoTreino(a) {
 function verificarGravacaoPendente() {
     const salva = ler(CHAVE_GRAVACAO, null);
     if (!salva || gravacao || !salva.inicio) return;
-    if ((Date.now() - salva.ultimoTick) / 60000 > 180) { limparGravacaoLocal(); return; }
+    const minutosFora = (Date.now() - salva.ultimoTick) / 60000;
+    if (minutosFora > 180) { limparGravacaoLocal(); return; }
+    // O celular recarregou a página (acontece ao usar outros aplicativos): segue de onde estava
+    if (minutosFora <= VOLTA_DIRETA_MIN) {
+        const contando = salva.estado === "gravando";
+        if (contando) salva.ativoMs += Date.now() - salva.ultimoTick;
+        salva.ultimoMovimento = Date.now();
+        abrirModoTreino(salva.tipo, salva);
+        mostrarVolta(contando ? "De volta. O treino continuou contando." : "De volta. O treino está pausado.");
+        return;
+    }
     if (confirm(`Você tinha uma atividade de ${TIPOS_GPS[salva.tipo]?.nome || "treino"} em andamento (${formatarKm(salva.distancia)} km). Continuar gravando?`)) {
         salva.estado = "pausada";
         abrirModoTreino(salva.tipo, salva).then(() => montarControlesGravando());
@@ -748,7 +822,9 @@ function verificarGravacaoPendente() {
 
 const textoAviso = () => noAppAndroid()
     ? "Pode bloquear a tela: o app continua gravando."
-    : "Mantenha esta tela aberta. Se a tela bloquear, o trecho sem GPS entra como estimado. Gravar com a tela bloqueada: só no app Android.";
+    : "Deixe esta tela aberta durante o treino. Se o celular bloquear, o trecho sem GPS entra como estimado.";
+
+const CADEADO = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
 
 function abrirTelaGravacao() {
     let tela = $a("atvGravacao");
@@ -774,14 +850,15 @@ function abrirTelaGravacao() {
             <button class="atv-centralizar" type="button" id="atvCentralizar" title="Centralizar em mim">◎</button>
             <div class="atv-contagem" id="atvContagem" hidden></div>
             <div class="atv-estado" id="atvEstado" hidden></div>
+            <div class="atv-volta" id="atvVolta" role="status" hidden></div>
         </div>
 
-        <div class="atv-principal">
-            <small id="atvRotuloPrincipal">Distância (km)</small>
-            <strong id="atvDist">0,00</strong>
+        <div class="atv-painel">
+        <div class="atv-destaque">
+            <div class="atv-principal"><small id="atvRotuloPrincipal">Distância (km)</small><strong id="atvDist">0,00</strong></div>
+            <div class="atv-principal"><small>Tempo</small><strong id="atvTempo">0:00</strong></div>
         </div>
         <div class="atv-numeros">
-            <div><small>Tempo</small><strong id="atvTempo">0:00</strong></div>
             <div><small id="atvRotuloAtual">${tipo.ritmo ? "Ritmo atual" : "Velocidade"}</small><strong id="atvAtual">--</strong></div>
             <div><small id="atvRotuloMedio">${tipo.ritmo ? "Ritmo médio" : "Vel. média"}</small><strong id="atvMedio">--</strong></div>
             <div><small>Elevação +</small><strong id="atvGanho">0 m</strong></div>
@@ -793,8 +870,13 @@ function abrirTelaGravacao() {
         <div class="atv-opcoes">
             <label><input type="checkbox" id="atvOpVoz" ${getConfig().voz ? "checked" : ""}> Voz a cada ${tipo.avisoKm} km</label>
             <label><input type="checkbox" id="atvOpPausa" ${getConfig().autoPausa ? "checked" : ""}> Pausa automática</label>
-        </div>`;
+        </div>
+        <button class="atv-destravar" type="button" id="atvDestravar" hidden><i></i><span>${CADEADO} Segure para destravar</span></button>
+        </div>
+        <div class="atv-escudo" id="atvEscudo" hidden></div>`;
 
+    ligarTrava();
+    if (!history.state?.treinoGPS) history.pushState({ treinoGPS: true }, "");
     tela.hidden = false;
     document.body.classList.add("atv-gravando");
 
@@ -814,6 +896,7 @@ function abrirTelaGravacao() {
 }
 
 function montarControlesPreparo() {
+    $a("atvGravacao").classList.add("preparo");
     $a("atvControles").innerHTML = `
         <button class="atv-comecar" type="button" id="atvComecar" disabled>Aguardando GPS…</button>
         <button class="link-button" type="button" id="atvCancelar">Cancelar</button>`;
@@ -825,12 +908,16 @@ function montarControlesPreparo() {
 function montarControlesGravando() {
     const caixa = $a("atvControles");
     if (!caixa) return;
+    $a("atvGravacao").classList.remove("preparo");   // aparecem os números do treino
     caixa.innerHTML = `
         <div class="atv-botoes">
             <button class="secondary-button" type="button" id="atvPausar">❚❚ Pausar</button>
             <button class="atv-finalizar" type="button" id="atvFinalizar">■ Finalizar</button>
         </div>
+        <button class="atv-travar" type="button" id="atvTravar">${CADEADO} Travar toque</button>
         <button class="link-button" type="button" id="atvDescartar">Descartar atividade</button>`;
+    $a("atvTravar").addEventListener("click", () => travarTela(true));
+    aplicarTrava();
     $a("atvPausar").addEventListener("click", alternarPausa);
     $a("atvFinalizar").addEventListener("click", finalizar);
     $a("atvDescartar").addEventListener("click", () => {
@@ -875,6 +962,7 @@ function atualizarSinal() {
 function fecharTelaGravacao() {
     const tela = $a("atvGravacao");
     if (tela) tela.hidden = true;
+    if (history.state?.treinoGPS) history.back();
     document.body.classList.remove("atv-gravando");
     if (mapaAoVivo) { mapaAoVivo.remove(); mapaAoVivo = null; }
 }
@@ -886,6 +974,17 @@ function criarMapaAoVivo() {
     }
     if (mapaAoVivo) mapaAoVivo.remove();
     mapaAoVivo = criarMapa("atvMapaVivo");
+    // O mapa ocupa o espaço que sobra: quando ele muda de tamanho, redesenha
+    if (window.ResizeObserver) {
+        const mapa = mapaAoVivo;
+        const observador = new ResizeObserver(() => {
+            if (mapa !== mapaAoVivo) { observador.disconnect(); return; }
+            const centro = mapa.getCenter();
+            mapa.invalidateSize({ pan: false });
+            mapa.setView(centro, mapa.getZoom(), { animate: false });
+        });
+        observador.observe($a("atvMapaVivo"));
+    }
     mapaAoVivo.setView([-15.78, -47.93], 4);
     camadasAoVivo = L.layerGroup().addTo(mapaAoVivo);
     // Mexeu no mapa com o dedo: para de seguir até tocar em ◎
@@ -941,12 +1040,73 @@ function mostrarAvisoGPS(mensagem) {
     if (aviso) { aviso.textContent = mensagem; aviso.classList.add("erro"); }
 }
 
-document.addEventListener("visibilitychange", () => {
-    if (!gravacao || document.visibilityState !== "visible") return;
-    telaAcesa.ligar();
-    atualizarTempo();
-    atualizarPainel();
-});
+document.addEventListener("visibilitychange", () => document.hidden ? aoSair() : aoVoltar());
+window.addEventListener("pagehide", aoSair);
+window.addEventListener("pageshow", aoVoltar);
+// Depois de recarregar, alguns celulares só mantêm a tela acesa após um toque
+document.addEventListener("pointerdown", () => { if (gravacao) telaAcesa.ligar(); }, true);
+// Arrastar a borda (voltar) não pode tirar a pessoa do treino
+window.addEventListener("popstate", () => { if (gravacao) history.pushState({ treinoGPS: true }, ""); });
+
+
+/* =========================================================
+   TRAVA DE TOQUE
+   Travada, a tela ignora tudo, menos segurar o botão de destravar.
+   ========================================================= */
+
+const SEGURAR_MS = 1000;
+
+function travarTela(travar) {
+    if (!gravacao) return;
+    gravacao.travada = !!travar;
+    salvarGravacaoLocal();
+    if (travar) {
+        seguirPosicao = true;       // o mapa volta a acompanhar sozinho
+        document.activeElement?.blur?.();
+        desenharAoVivo();
+    }
+    aplicarTrava();
+}
+
+function aplicarTrava() {
+    const tela = $a("atvGravacao");
+    if (!tela) return;
+    const travada = !!gravacao?.travada && gravacao.estado !== "preparando";
+    tela.classList.toggle("travada", travada);
+    $a("atvEscudo").hidden = !travada;
+    $a("atvDestravar").hidden = !travada;
+}
+
+function ligarTrava() {
+    const escudo = $a("atvEscudo");
+    const botao = $a("atvDestravar");
+    let espera = null;
+    const soltar = () => { clearTimeout(espera); espera = null; botao.classList.remove("segurando"); };
+    const abrir = () => {
+        soltar();
+        navigator.vibrate?.(60);
+        travarTela(false);
+    };
+
+    [escudo, botao].forEach(el => {
+        ["touchstart", "touchmove"].forEach(nome => el.addEventListener(nome, e => e.preventDefault(), { passive: false }));
+        ["contextmenu", "dblclick", "wheel"].forEach(nome => el.addEventListener(nome, e => e.preventDefault(), { passive: false }));
+    });
+    escudo.addEventListener("pointerdown", () => {
+        botao.classList.remove("dica");
+        void botao.offsetWidth;
+        botao.classList.add("dica");
+    });
+    botao.addEventListener("pointerdown", e => {
+        soltar();
+        try { botao.setPointerCapture(e.pointerId); } catch (erro) { /* segue sem captura */ }
+        botao.classList.add("segurando");
+        espera = setTimeout(abrir, SEGURAR_MS);
+    });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(nome => botao.addEventListener(nome, soltar));
+    // Teclado e leitor de tela não seguram: um acionamento basta
+    botao.addEventListener("click", e => { if (e.detail === 0) abrir(); });
+}
 
 
 /* =========================================================
@@ -1541,6 +1701,8 @@ function registrarEsteira({ modo, km, duracao, data }) {
    KM POR GRUPO (corrida, caminhada, bike, outros)
    Cada grupo separa rua (GPS) de esteira ou aparelho.
    ========================================================= */
+
+const dataCurta = iso => String(iso || "").split("-").reverse().slice(0, 2).join("/");
 
 function grupoDaAtividade(a) {
     if (a.tipo === "corrida" || a.tipo === "caminhada") return a.tipo;
